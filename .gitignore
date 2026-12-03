@@ -16,3 +16,5 @@ release/
 *.avi
 *.mp3
 *.wav
+
+credentials.sqlite3*

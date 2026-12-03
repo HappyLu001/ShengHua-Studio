@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const player = $("player"), narration = new Audio(), music = new Audio(), audition = new Audio();
 const template = $("mediaTemplate").content.firstElementChild.cloneNode(true);
 const roles = ["自然","激动","温柔","严肃"];
-const entries = new Map(), pending = new Map(), secrets = new Map();
+const entries = new Map(), pending = new Map(), savedKeys = new Set();
 const engine = $("tabPanel-engine");
 const [visionSelect,ttsSelect] = engine.querySelectorAll("select");
 const [modelField,visionKey,ttsKey] = engine.querySelectorAll("input");
@@ -46,21 +46,31 @@ function changed(){
 function opts(select,values){select.replaceChildren(...Object.entries(values).map(([label,value])=>new Option(label,value)))}
 function providerChanged(){
     const v=config.vision[visionSelect.value]; modelField.value=v.model;endpoint.value=v.base_url;
-    visionKey.value=secrets.get(visionSelect.value)||"";
+    visionKey.disabled=visionSelect.value==="本地离线";
+    renderKey(visionSelect,visionKey);
 }
 function voiceOptions(){
     const provider=ttsSelect.value===config.tts[0]?config.tts[1]:ttsSelect.value;
     opts($("voiceSelect"),config.voices[provider]);
-    ttsKey.value=secrets.get(ttsSelect.value)||"";
     ttsKey.disabled=ttsSelect.value===config.tts[0]||ttsSelect.value===config.tts[1];
-    ttsKey.placeholder=ttsKey.disabled?"选择云配音服务后可填写密钥":"配音服务 API Key";
+    renderKey(ttsSelect,ttsKey);
     $("timelineVoiceLabel").textContent=$("voiceSelect").selectedOptions[0]?.text||"";
 }
-async function credentials(){
-    for(const [provider,field] of [[visionSelect.value,visionKey],[ttsSelect.value,ttsKey]]){
-        if(field.disabled)continue;
-        secrets.set(provider,field.value);await api().set_key(provider,field.value);
-    }
+let keyWrites=Promise.resolve();
+function renderKey(select,field){
+    const saved=savedKeys.has(select.value);
+    field.value="";
+    field.placeholder=field.disabled?"当前服务无需密钥":saved?"已在本机保存 · 输入可替换":"输入 API Key，离开输入框后保存";
+    $(field===visionKey?"clearVisionKey":"clearTtsKey").hidden=!saved;
+}
+function writeKey(select,field,value){
+    const provider=select.value;
+    keyWrites=keyWrites.catch(()=>{}).then(async()=>{
+        await api().set_key(provider,value);
+        if(value)savedKeys.add(provider);else savedKeys.delete(provider);
+        if(select.value===provider && field.value.trim()===value)renderKey(select,field);
+    });
+    keyWrites.catch(()=>showToast("密钥未能保存，请重新输入。","warn","test"));
 }
 function normalize(rows){
     return rows.map(row=>({...row,id:nextId++,start:Number(row.start),end:Number(row.end),text:String(row.text||""),
@@ -259,7 +269,7 @@ async function importVideos(){
 }
 function onImport(items){
         addMedia(items);
-        if(items.length&&visionSelect.value!=="本地离线"&&(visionKey.value||visionSelect.value==="本地视觉模型"))aiGenerateSubtitles();
+        if(items.length&&visionSelect.value!=="本地离线"&&(savedKeys.has(visionSelect.value)||visionKey.value||visionSelect.value==="本地视觉模型"))aiGenerateSubtitles();
 }
 async function importSubs(){
     if(!activeMedia)return showToast("请先导入视频","warn");
@@ -272,7 +282,7 @@ async function runAction(kind,extra={}){
     if(!activeMedia&&!["test","voices","clone","preview"].includes(kind))return showToast("请先导入视频","warn",kind);
     if(Array.from(pending.values()).some(x=>x.kind===kind))return showToast("该任务正在执行");
     if(["track","export","translate","polish"].includes(kind)&&!subtitles.length)return showToast("请先添加脚本","warn",kind);
-    try{await credentials()}catch(error){showToast(error.message||String(error),"warn",kind,()=>runAction(kind,extra));return}
+    try{await keyWrites}catch(error){showToast(error.message||String(error),"warn",kind,()=>runAction(kind,extra));return}
     const data={...settings(),mediaId:activeMedia?.id,rows:serialize(),bgm:bgm?.id,...extra};
     if(["captions","test","voices","proxy","music_proxy","separate","strip","clone"].includes(kind))data.rows=[];
     const btn={track:$("batchSynthBtn"),preview:$("previewVoiceBtn"),captions:$("aiMenuBtn"),export:$("startExportBtn")}[kind];
@@ -405,7 +415,9 @@ noteSize.addEventListener("input",()=>noteEl.style.fontSize=Math.max(10,+noteSiz
 function bindControlSettings(){
     for(const [select,field,callback] of [[visionSelect,visionKey,providerChanged],[ttsSelect,ttsKey,voiceOptions]]){
         select.onchange=()=>{callback();changed()};
-        field.oninput=()=>{secrets.set(select.value,field.value);api().set_key(select.value,field.value)};
+        field.onchange=()=>{if(field.value.trim())writeKey(select,field,field.value.trim())};
+        field.onkeydown=e=>{if(e.key==="Enter")field.blur()};
+        $(field===visionKey?"clearVisionKey":"clearTtsKey").onclick=()=>{field.value="";writeKey(select,field,"")};
     }
     document.querySelectorAll("#tabPanel-voice input,#voiceSelect").forEach(el=>el.addEventListener("change",()=>{
         if(![generate,muteSource,separation].includes(el))changed();else syncSound();
@@ -413,7 +425,7 @@ function bindControlSettings(){
     for(const el of [modelField,endpoint,container,resolution,burn,backdrop,fontSize,noteSize])el.addEventListener("change",()=>dirty=true);
 }
 window.addEventListener("pywebviewready",async()=>{
-    config=await api().bootstrap();opts(visionSelect,Object.fromEntries(Object.keys(config.vision).map(x=>[x,x])));
+    config=await api().bootstrap();config.savedKeys.forEach(p=>savedKeys.add(p));opts(visionSelect,Object.fromEntries(Object.keys(config.vision).map(x=>[x,x])));
     opts(ttsSelect,Object.fromEntries(config.tts.map(x=>[x,x])));providerChanged();voiceOptions();
     for(const [i,v] of ["1080p","2160p","720p"].entries())resolution.options[i].value=v;
     resolution.add(new Option("原始分辨率","原始"));container.options[0].value="MP4";container.options[1].value="MOV";

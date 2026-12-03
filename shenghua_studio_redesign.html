@@ -660,7 +660,7 @@
                             <input type="text" value="qwen2.5-vl-local" class="w-full bg-studio-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
                         </div>
                         <div>
-                            <label class="text-[11px] text-zinc-400 block mb-1">接口密钥 (API Key)</label>
+                            <label class="text-[11px] text-zinc-400 block mb-1">接口密钥 (API Key) <button id="clearVisionKey" type="button" hidden class="ml-2 text-blue-400">清除已存密钥</button></label>
                             <div class="flex gap-1.5">
                                 <input type="password" placeholder="本地离线模式无需填写" class="flex-1 bg-studio-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
                                 <button onclick="runAction('test')" class="px-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-300 border border-white/10 transition-colors">测试</button>
@@ -681,7 +681,7 @@
                             </select>
                         </div>
                         <div>
-                            <label class="text-[11px] text-zinc-400 block mb-1">云端备用密钥</label>
+                            <label class="text-[11px] text-zinc-400 block mb-1">云端备用密钥 <button id="clearTtsKey" type="button" hidden class="ml-2 text-blue-400">清除已存密钥</button></label>
                             <input type="password" placeholder="可选：配置备用云端 Key" class="w-full bg-studio-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
                         </div>
                     </div>

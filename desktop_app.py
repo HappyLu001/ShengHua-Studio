@@ -7,6 +7,8 @@ import os
 import re
 import subprocess
 import shutil
+import sqlite3
+from contextlib import closing
 import tempfile
 import threading
 import uuid
@@ -57,13 +59,14 @@ def cues_from(rows):
 class Api:
     def __init__(self, server, temp):
         self._server, self._temp = server, Path(temp)
-        self._media, self._jobs, self._keys = {}, {}, {}
+        self._media, self._jobs = {}, {}
         self._window = self._directory = None
         self._filename=""
         self._lock = threading.RLock()
         self._closing = False
         self._dirty = False
         self._draft = core.tts_cache_root().parent / "自动保存.shenghua.json"
+        self._key_db = self._draft.with_name("credentials.sqlite3")
         self._voices = self._draft.with_name("voices.json")
         self._clones = json.loads(self._voices.read_text(encoding="utf8")) if self._voices.exists() else {}
 
@@ -157,17 +160,45 @@ class Api:
             self._jobs[token].set()
 
     def bootstrap(self):
-        return dict(vision=core.AI_PROVIDER_DEFAULTS,tts=list(core.TTS_PROVIDER_DEFAULTS),
+        saved = []
+        if self._key_db.exists():
+            with closing(sqlite3.connect(self._key_db)) as db:
+                saved = [row[0] for row in db.execute("SELECT provider FROM credentials")]
+        return dict(savedKeys=saved, vision=core.AI_PROVIDER_DEFAULTS,tts=list(core.TTS_PROVIDER_DEFAULTS),
                     voices={core.TTS_PROVIDER_EDGE:VOICE,core.TTS_PROVIDER_QWEN:{
                         **core.QWEN_TTS_VOICES,**{info["name"]:k for k,info in self._clones.items()}},
                         core.TTS_PROVIDER_OPENAI:core.OPENAI_TTS_VOICES},draft=self._draft.exists())
 
     def set_key(self,provider,value):
-        self._keys[provider]=value.strip()
+        if provider not in {*core.AI_PROVIDER_DEFAULTS, core.TTS_PROVIDER_QWEN, core.TTS_PROVIDER_OPENAI}:
+            raise ValueError("未知的密钥服务")
+        value = value.strip()
+        protected = self._protect_key(value.encode("utf8")) if value else None
+        with self._lock, closing(sqlite3.connect(self._key_db)) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS credentials(provider TEXT PRIMARY KEY, secret BLOB NOT NULL)")
+            if protected is None:
+                db.execute("DELETE FROM credentials WHERE provider = ?", (provider,))
+            else:
+                db.execute("INSERT OR REPLACE INTO credentials VALUES (?, ?)", (provider, protected))
+
+    @staticmethod
+    def _protect_key(data, decrypt=False):
+        import clr
+        clr.AddReference("System.Security")
+        from System import Array, Byte
+        from System.Security.Cryptography import ProtectedData, DataProtectionScope
+        operation = ProtectedData.Unprotect if decrypt else ProtectedData.Protect
+        return bytes(operation(Array[Byte](data), None, DataProtectionScope.CurrentUser))
 
     def _key(self,provider,defaults):
         alternate={core.TTS_PROVIDER_QWEN:"Qwen API",core.TTS_PROVIDER_OPENAI:"OpenAI API"}.get(provider)
-        return self._keys.get(provider) or self._keys.get(alternate) or os.getenv(defaults["env"],"")
+        if self._key_db.exists():
+            with self._lock, closing(sqlite3.connect(self._key_db)) as db:
+                for name in (provider, alternate):
+                    row = db.execute("SELECT secret FROM credentials WHERE provider = ?", (name,)).fetchone()
+                    if row:
+                        return self._protect_key(row[0], decrypt=True).decode("utf8")
+        return os.getenv(defaults["env"],"")
 
     def _vision(self,s):
         p=s["provider"]

@@ -1,0 +1,1258 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>声画 · AI 视频配音工作台</title>
+    <meta name="referrer" content="no-referrer">
+    <link rel="stylesheet" href="web/studio.css">
+    <script src="web/lucide.min.js"></script>
+    <style>
+        /* 自定义极简暗色滚动条 */
+        ::-webkit-scrollbar {
+            width: 5px;
+            height: 5px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.12);
+            border-radius: 999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(255, 255, 255, 0.25);
+        }
+
+        /* 预览区微弱点阵背景 */
+        .canvas-grid {
+            background-color: #0b0b0e;
+            background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+            background-size: 20px 20px;
+        }
+
+        /* 自定义声学参数滑块 */
+        input[type="range"].studio-slider {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 4px;
+            border-radius: 999px;
+            background: #272732;
+            outline: none;
+        }
+        input[type="range"].studio-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: #3b82f6;
+            border: 2px solid #ffffff;
+            cursor: pointer;
+            box-shadow: 0 0 8px rgba(59, 130, 246, 0.5);
+            transition: transform 0.15s ease;
+        }
+        input[type="range"].studio-slider::-webkit-slider-thumb:hover {
+            transform: scale(1.15);
+        }
+
+        /* 波形动画 */
+        @keyframes pulseBar {
+            0%, 100% { opacity: 0.45; }
+            50% { opacity: 0.9; }
+        }
+        .playing-wave {
+            animation: pulseBar 1.2s ease-in-out infinite;
+        }
+        #scriptStatus { flex: 1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; color:#93c5fd; }
+        #scriptStatus:not(:empty) { margin:0 10px; }
+        .inline-feedback { flex-shrink:0; font-size:11px; line-height:1.5; color:#a1a1aa; overflow-wrap:anywhere; }
+        .inline-feedback:empty { display:none; }
+        .inline-feedback > div { padding:4px 2px; }
+        .inline-feedback .success { color:#6ee7b7; animation:feedbackFade .2s ease 1.8s forwards; }
+        @keyframes feedbackFade { to { opacity:0; } }
+        @media(prefers-reduced-motion:reduce) { .inline-feedback .success { animation:none; } }
+        .inline-feedback .warn { color:#fda4af; }
+        .inline-feedback button { margin-left:8px; color:#93c5fd; text-decoration:underline; }
+        #scriptFeedback { padding-inline:16px; max-height:5rem; overflow:auto; }
+        @media(max-width:1450px) {
+            #scriptToolbar:has(#scriptStatus:not(:empty)) { height:auto; min-height:44px; flex-wrap:wrap; padding-block:5px; }
+            #scriptStatus:not(:empty) { order:3; flex-basis:100%; margin:2px 0 0; }
+        }
+    </style>
+</head>
+<body class="bg-studio-950 text-zinc-100 font-sans antialiased h-screen w-screen overflow-hidden flex flex-col select-none">
+
+    <!-- ==================== 顶部导航栏 ==================== -->
+    <header class="h-13 min-h-[52px] bg-studio-900/95 border-b border-white/[0.06] px-3 sm:px-4 flex items-center justify-between shrink-0 z-30">
+        <!-- 左侧：品牌 Logo + 项目状态 + 撤销/重做 -->
+        <div class="flex items-center gap-2.5 sm:gap-3">
+            <!-- 品牌标识 -->
+            <div class="flex items-center gap-2.5">
+                <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-600/20">
+                    <i data-lucide="audio-waveform" class="w-4 h-4 text-white"></i>
+                </div>
+                <div class="leading-tight">
+                    <div class="text-sm font-bold tracking-tight text-white flex items-center gap-1.5">
+                        声画
+                        <span class="text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-400 border border-blue-500/20">Pro</span>
+                    </div>
+                    <div class="text-[10px] text-zinc-500 hidden sm:block">AI 视频配音工作台</div>
+                </div>
+            </div>
+
+            <div class="hidden sm:block w-[1px] h-5 bg-white/[0.08] mx-0.5"></div>
+
+            <!-- 当前项目名称与状态 -->
+            <div class="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-lg hover:bg-white/5 transition-colors cursor-pointer group" onclick="openProject(true)">
+                <i data-lucide="file-video" class="w-3.5 h-3.5 text-zinc-400 group-hover:text-zinc-200"></i>
+                <span class="text-xs font-medium text-zinc-300" id="projectTitle">未命名项目</span>
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 ml-0.5" title="已保存"></span>
+            </div>
+
+            <!-- 撤销 / 重做 极简图标组 -->
+            <div class="hidden md:flex items-center gap-0.5 ml-1 bg-studio-850/80 p-0.5 rounded-lg border border-white/[0.06]">
+                <button id="undoBtn" onclick="undoAction()" title="撤销 (Ctrl+Z)" class="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/5 disabled:opacity-30 transition-colors">
+                    <i data-lucide="undo-2" class="w-3.5 h-3.5"></i>
+                </button>
+                <button id="redoBtn" onclick="redoAction()" title="重做 (Ctrl+Y)" class="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/5 disabled:opacity-30 transition-colors">
+                    <i data-lucide="redo-2" class="w-3.5 h-3.5"></i>
+                </button>
+            </div>
+        </div>
+
+        <div id="titlebarDrag" class="pywebview-drag-region flex-1 self-stretch"
+             ondblclick="window.pywebview.api.toggle_maximize_window()" aria-hidden="true"></div>
+
+        <!-- 右侧：轻量项目管理组 + 主操作 CTA -->
+        <div class="flex items-center gap-2">
+            <div class="hidden lg:flex items-center bg-studio-850/80 rounded-xl p-1 border border-white/[0.06]">
+                <button onclick="newProject()" class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs text-zinc-300 hover:text-white hover:bg-white/5 transition-colors">
+                    <i data-lucide="file-plus-2" class="w-3.5 h-3.5 text-zinc-400"></i>
+                    <span>新建</span>
+                </button>
+                <button onclick="openProject(false)" class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs text-zinc-300 hover:text-white hover:bg-white/5 transition-colors">
+                    <i data-lucide="folder-open" class="w-3.5 h-3.5 text-zinc-400"></i>
+                    <span>打开</span>
+                </button>
+                <button onclick="saveProject(false)" class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs text-zinc-300 hover:text-white hover:bg-white/5 transition-colors">
+                    <i data-lucide="save" class="w-3.5 h-3.5 text-zinc-400"></i>
+                    <span>保存</span>
+                </button>
+            </div>
+
+            <!-- 主 CTA：导出视频 -->
+            <button onclick="openExportModal()" class="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-semibold shadow-lg shadow-blue-600/25 transition-all active:scale-95">
+                <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+                <span>导出视频</span>
+            </button>
+            <span aria-hidden="true" class="mx-1 h-5 w-px bg-white/[0.08]"></span>
+            <div class="flex items-center gap-0.5" role="group" aria-label="窗口控制">
+                <button type="button" title="最小化" aria-label="最小化" onclick="window.pywebview.api.minimize_window()"
+                        class="w-8 h-8 flex items-center justify-center rounded-lg text-zinc-400 hover:text-white hover:bg-white/5">
+                    <i data-lucide="minus" class="w-3.5 h-3.5"></i>
+                </button>
+                <button type="button" id="maximizeWindow" title="最大化" aria-label="最大化" onclick="window.pywebview.api.toggle_maximize_window()"
+                        class="w-8 h-8 flex items-center justify-center rounded-lg text-zinc-400 hover:text-white hover:bg-white/5">
+                    <i data-lucide="square" class="w-3.5 h-3.5"></i>
+                </button>
+                <button type="button" title="关闭窗口" aria-label="关闭窗口" onclick="window.pywebview.api.close_window()"
+                        class="w-8 h-8 flex items-center justify-center rounded-lg text-zinc-400 hover:text-white hover:bg-rose-600">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- ==================== 主工作区 ==================== -->
+    <div class="flex-1 flex min-h-0 overflow-hidden">
+
+        <!-- 1. 最左侧极简导航栏 -->
+        <nav class="w-14 bg-studio-900 border-r border-white/[0.06] flex flex-col items-center justify-between py-3 shrink-0 z-20">
+            <div class="flex flex-col items-center gap-2 w-full px-2">
+                <button onclick="setNavTab(this, 'media')" class="nav-rail-btn w-full py-2 rounded-xl flex flex-col items-center gap-1 bg-blue-500/15 text-blue-400 border border-blue-500/25 transition-all">
+                    <i data-lucide="film" class="w-4 h-4"></i>
+                    <span class="text-[10px] font-medium">媒体</span>
+                </button>
+                <button onclick="setNavTab(this, 'sub')" class="nav-rail-btn w-full py-2 rounded-xl flex flex-col items-center gap-1 text-zinc-400 hover:text-zinc-200 hover:bg-white/5 border border-transparent transition-all">
+                    <i data-lucide="captions" class="w-4 h-4"></i>
+                    <span class="text-[10px] font-medium">字幕</span>
+                </button>
+                <button onclick="setNavTab(this, 'voice')" class="nav-rail-btn w-full py-2 rounded-xl flex flex-col items-center gap-1 text-zinc-400 hover:text-zinc-200 hover:bg-white/5 border border-transparent transition-all">
+                    <i data-lucide="mic-2" class="w-4 h-4"></i>
+                    <span class="text-[10px] font-medium">配音</span>
+                </button>
+                <button onclick="openExportModal()" class="nav-rail-btn w-full py-2 rounded-xl flex flex-col items-center gap-1 text-zinc-400 hover:text-zinc-200 hover:bg-white/5 border border-transparent transition-all">
+                    <i data-lucide="share" class="w-4 h-4"></i>
+                    <span class="text-[10px] font-medium">导出</span>
+                </button>
+            </div>
+
+            <div class="flex flex-col items-center gap-2 w-full px-2">
+                <button onclick="switchInspectorTab('engine')" title="引擎与偏好设置" class="w-full py-2 rounded-xl flex flex-col items-center gap-1 text-zinc-500 hover:text-zinc-200 hover:bg-white/5 transition-all">
+                    <i data-lucide="settings" class="w-4 h-4"></i>
+                    <span class="text-[10px]">设置</span>
+                </button>
+                <button onclick="showToast('快捷键：空格播放/暂停，Ctrl+Z 撤销，Ctrl+Y 重做', 'info')" title="使用帮助" class="w-full py-2 rounded-xl flex flex-col items-center gap-1 text-zinc-500 hover:text-zinc-200 hover:bg-white/5 transition-all">
+                    <i data-lucide="help-circle" class="w-4 h-4"></i>
+                    <span class="text-[10px]">帮助</span>
+                </button>
+            </div>
+        </nav>
+
+        <!-- 2. 左侧媒体素材库抽屉 -->
+        <aside class="hidden md:flex w-56 xl:w-60 bg-studio-900/60 border-r border-white/[0.06] flex-col shrink-0 overflow-hidden">
+            <div class="h-11 px-3.5 border-b border-white/[0.06] flex items-center justify-between shrink-0">
+                <span class="text-xs font-semibold text-zinc-200">媒体库</span>
+                <span class="text-[10px] text-zinc-500">视频素材</span>
+            </div>
+
+            <div class="p-3 flex flex-col gap-3 flex-1 overflow-y-auto">
+                <!-- 导入主按钮 -->
+                <button onclick="importVideos()" class="w-full py-2 px-3 rounded-xl bg-blue-600/15 hover:bg-blue-600/25 text-blue-400 border border-blue-500/30 text-xs font-medium flex items-center justify-center gap-1.5 transition-all active:scale-95">
+                    <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i>
+                    <span>导入视频素材</span>
+                </button>
+
+                <!-- 拖拽导入区 -->
+                <div id="dropZone" onclick="importVideos()" class="border border-dashed border-white/10 hover:border-blue-500/40 bg-studio-950/50 hover:bg-blue-500/[0.03] rounded-xl p-4 flex flex-col items-center text-center cursor-pointer transition-all group">
+                    <div class="w-9 h-9 rounded-full bg-white/5 group-hover:bg-blue-500/15 flex items-center justify-center mb-2 transition-colors">
+                        <i data-lucide="cloud-upload" class="w-4 h-4 text-zinc-400 group-hover:text-blue-400"></i>
+                    </div>
+                    <span class="text-[11px] font-medium text-zinc-300">拖拽视频到这里</span>
+                    <span class="text-[10px] text-zinc-500 mt-1">MP4 · MOV · MKV · AVI</span>
+                </div>
+
+                <!-- 素材列表 -->
+                <div class="mt-1">
+                    <div class="flex items-center justify-between mb-2 px-0.5">
+                        <span class="text-[11px] font-medium text-zinc-400">已导入素材</span>
+                        <span id="mediaCount" class="text-[10px] font-mono text-zinc-500">1 项</span>
+                    </div>
+                    <div id="mediaList" class="space-y-2">
+                        <template id="mediaTemplate">
+                        <div class="group p-2 rounded-xl bg-studio-850/90 border border-blue-500/35 flex items-center gap-2.5 cursor-pointer hover:bg-studio-800 transition-all">
+                            <div class="w-14 h-9 rounded-lg bg-gradient-to-tr from-slate-900 via-indigo-900/70 to-blue-900/60 border border-white/10 flex items-center justify-center relative shrink-0 overflow-hidden">
+                                <i data-lucide="play" class="w-3 h-3 text-white/80 fill-current"></i>
+                                <span class="absolute bottom-0.5 right-0.5 text-[8px] font-mono bg-black/70 px-1 rounded text-zinc-200">00:24</span>
+                            </div>
+                            <div data-media-labels class="min-w-0 flex-1">
+                                <div class="text-[11px] font-medium text-zinc-200 truncate">发布会主视频_4K.mp4</div>
+                                <div class="text-[10px] text-zinc-500 mt-0.5">1920×1080 · 60fps</div>
+                            </div>
+                            <button type="button" data-remove-media title="从项目中移除" aria-label="移除视频"
+                                    class="p-1.5 shrink-0 rounded-lg text-zinc-400 hover:text-rose-300 hover:bg-white/5">
+                                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                            </button>
+                        </div>
+                    </template></div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- 3. 中央核心创作区（预览 + 时间轴 + 脚本） -->
+        <main class="flex-1 flex flex-col min-w-0 overflow-hidden bg-studio-950">
+
+            <!-- 3.1 视频监控预览区 -->
+            <section class="flex-[1.1] min-h-[190px] flex flex-col border-b border-white/[0.06] relative">
+                <!-- 画面舞台 -->
+                <div class="flex-1 canvas-grid p-3 md:p-4 flex items-center justify-center overflow-hidden relative">
+                    <!-- 支持 16:9 / 9:16 切换的模拟视频播放器 -->
+                    <div id="videoPlayerFrame" class="relative w-full max-w-2xl aspect-video bg-black rounded-xl overflow-hidden shadow-2xl border border-white/10 flex flex-col items-center justify-center transition-all duration-300">
+                        <!-- 模拟动态画面背景 -->
+                        <div class="absolute inset-0 bg-gradient-to-tr from-slate-950 via-indigo-950/60 to-blue-950/40"></div>
+                        <div class="absolute inset-0 opacity-30" style="background: radial-gradient(circle at 50% 40%, #3b82f6 0%, transparent 60%);"></div>
+
+                        <video id="player" playsinline preload="metadata" class="absolute inset-0 w-full h-full object-contain"></video>
+                        <!-- 画面左上角状态徽标 (A/B 音频模式) -->
+                        <div id="audioModeBadge" class="absolute top-2.5 left-2.5 z-20 px-2 py-0.5 rounded-md bg-blue-500/20 border border-blue-500/30 backdrop-blur-md text-[10px] font-medium text-blue-300 flex items-center gap-1.5">
+                            <span class="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse"></span>
+                            <span>AI 配音监听中</span>
+                        </div>
+
+                        <!-- 画面中央装饰元素 -->
+                        <div id="emptyStage" class="relative z-10 flex flex-col items-center text-center px-6">
+                            <div class="w-11 h-11 rounded-2xl bg-white/5 border border-white/10 backdrop-blur-md flex items-center justify-center mb-2.5">
+                                <i data-lucide="sparkles" class="w-5 h-5 text-blue-400"></i>
+                            </div>
+                            <p class="text-sm font-medium text-white/85 tracking-wide">视频预览</p>
+                            <p class="text-[11px] text-zinc-400 mt-1">导入视频后可预览画面、字幕和配音</p>
+                        </div>
+
+                        <!-- 实时同步字幕渲染层 (支持双语) -->
+                        <div id="videoSubtitleOverlay" class="absolute bottom-3.5 inset-x-4 text-center z-20 transition-all duration-200 flex flex-col items-center gap-1">
+                            <span id="liveSubtitleText" class="inline-block px-3.5 py-1 rounded-lg bg-black/65 backdrop-blur-md text-white font-medium shadow-lg border border-white/10" style="font-size: 15px;">
+                                
+                            </span>
+                            <span id="liveSubtitleEn" class="hidden inline-block px-2.5 py-0.5 rounded bg-black/55 backdrop-blur-md text-zinc-300 text-[11px] tracking-wide">
+                            </span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 极简播放控制条 -->
+                <div class="h-11 bg-studio-900/90 border-t border-white/[0.06] px-3 sm:px-4 flex items-center justify-between shrink-0">
+                    <!-- 左侧：精确时间码 -->
+                    <div class="flex items-center gap-1.5 font-mono text-xs">
+                        <span id="currentTimeDisplay" class="text-blue-400 font-medium">00:00:00.00</span>
+                        <span class="text-zinc-600">/</span>
+                        <span class="text-zinc-500" id="endTime">00:00:00.00</span>
+                    </div>
+
+                    <!-- 中间：播放控制按钮 -->
+                    <div class="flex items-center gap-1.5">
+                        <button onclick="seekTime(0)" title="回到开头" class="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5 transition-colors">
+                            <i data-lucide="skip-back" class="w-4 h-4"></i>
+                        </button>
+                        <button id="playPauseBtn" onclick="togglePlay()" class="w-8 h-8 rounded-full bg-white text-studio-950 hover:bg-blue-400 hover:text-white flex items-center justify-center transition-all shadow-md active:scale-95">
+                            <i data-lucide="play" id="playIcon" class="w-4 h-4 fill-current ml-0.5"></i>
+                        </button>
+                        <button onclick="seekTime(TOTAL_DURATION)" title="跳至结尾" class="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5 transition-colors">
+                            <i data-lucide="skip-forward" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+
+                    <!-- 右侧：A/B 原声对比、画幅切换与音频快捷项 -->
+                    <div class="flex items-center gap-1.5">
+                        <!-- 原声 / AI 对比胶囊 -->
+                        <button id="abCompareBtn" onclick="toggleAudioCompare()" title="切换原视频声音与 AI 配音对比" class="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-blue-500/15 text-blue-300 border border-blue-500/30 hover:bg-blue-500/25 transition-all">
+                            <i data-lucide="headphones" class="w-3.5 h-3.5"></i>
+                            <span id="abCompareText">AI 配音</span>
+                        </button>
+
+                        <!-- 16:9 / 9:16 画幅切换 -->
+                        <button id="aspectBtn" onclick="toggleAspectRatio()" title="切换横屏 16:9 / 竖屏 9:16 预览" class="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-mono text-zinc-300 bg-white/5 hover:bg-white/10 border border-white/[0.06] transition-colors">
+                            <i data-lucide="smartphone" class="w-3.5 h-3.5 text-zinc-400"></i>
+                            <span id="aspectLabel">16:9</span>
+                        </button>
+
+                        <button onclick="musicDialog()" title="背景音乐设置" class="hidden xl:flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-zinc-300 bg-white/5 hover:bg-white/10 border border-white/[0.05] transition-colors">
+                            <i data-lucide="music" class="w-3.5 h-3.5 text-indigo-400"></i>
+                            <span>BGM</span>
+                        </button>
+
+                        <button onclick="fullscreenVideo()" class="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5 transition-colors" title="全屏预览">
+                            <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i>
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 3.2 精简多轨时间轴 -->
+            <section class="h-32 bg-studio-900/50 border-b border-white/[0.06] flex flex-col shrink-0 relative">
+                <!-- 时间刻度尺 + 右侧磁吸/缩放工具 -->
+                <div class="h-6 border-b border-white/[0.05] flex items-center text-[10px] font-mono text-zinc-500">
+                    <div class="w-24 shrink-0 border-r border-white/[0.05] h-full flex items-center px-3 text-zinc-400 font-sans">轨道</div>
+                    <div id="timelineRuler" onclick="handleTimelineClick(event)" class="flex-1 h-full relative cursor-pointer flex items-center justify-between px-3 select-none">
+                        <span>00:00</span>
+                        <span>00:06</span>
+                        <span>00:12</span>
+                        <span>00:18</span>
+                        <span>00:24</span>
+                    </div>
+                    <!-- 时间轴吸附 & 缩放微控件 -->
+                    <div class="flex items-center gap-1 px-2 border-l border-white/[0.05] h-full bg-studio-900/80 shrink-0">
+                        <button id="snapBtn" onclick="toggleSnap()" title="时间轴磁吸对齐：已开启" class="p-0.5 rounded text-blue-400 bg-blue-500/15 hover:bg-blue-500/25 transition-colors">
+                            <i data-lucide="magnet" class="w-3 h-3"></i>
+                        </button>
+                        <div class="w-[1px] h-3 bg-white/10 mx-0.5"></div>
+                        <button onclick="zoomTimeline(-20)" title="缩小时间轴" class="p-0.5 rounded text-zinc-400 hover:text-white hover:bg-white/10 transition-colors">
+                            <i data-lucide="zoom-out" class="w-3 h-3"></i>
+                        </button>
+                        <span id="zoomLabel" class="text-[9px] text-zinc-400 w-7 text-center">100%</span>
+                        <button onclick="zoomTimeline(20)" title="放大时间轴" class="p-0.5 rounded text-zinc-400 hover:text-white hover:bg-white/10 transition-colors">
+                            <i data-lucide="zoom-in" class="w-3 h-3"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 轨道内容区（含播放头） -->
+                <div class="flex-1 flex flex-col relative overflow-hidden">
+                    <!-- 全局播放头指示线 -->
+                    <div id="playhead" class="absolute top-0 bottom-0 w-[2px] bg-rose-500 z-20 pointer-events-none transition-[left] duration-75" style="left: 96px;">
+                        <div class="w-2.5 h-2.5 bg-rose-500 rotate-45 -ml-[4px] -mt-1.5 rounded-[1px] shadow"></div>
+                    </div>
+
+                    <!-- 轨道 1：配音波形轨 -->
+                    <div class="flex-1 flex items-center border-b border-white/[0.04]">
+                        <div class="w-24 shrink-0 border-r border-white/[0.05] h-full px-3 flex items-center justify-between">
+                            <span class="text-[11px] text-zinc-300 font-medium">配音轨</span>
+                            <div class="flex items-center gap-1">
+                                <button onclick="toggleTrackMute(this, '配音轨')" class="w-4 h-4 rounded text-[9px] font-bold bg-white/5 text-zinc-400 hover:text-white flex items-center justify-center">M</button>
+                                <button onclick="toggleTrackSolo(this, '配音轨')" class="w-4 h-4 rounded text-[9px] font-bold bg-white/5 text-zinc-400 hover:text-white flex items-center justify-center">S</button>
+                            </div>
+                        </div>
+                        <div onclick="handleTimelineClick(event)" class="flex-1 h-full px-2 py-1.5 relative cursor-pointer">
+                            <!-- 波形块 -->
+                            <div id="audioWaveContainer" class="h-full w-full rounded-md bg-blue-500/15 border border-blue-500/35 px-2 flex items-center justify-between overflow-hidden relative transition-all">
+                                <span class="text-[10px] font-medium text-blue-300 bg-studio-950/60 px-1.5 py-0.5 rounded z-10 backdrop-blur-sm" id="timelineVoiceLabel">云希 · 男声</span>
+                                <!-- SVG 动态感波形 -->
+                                <svg id="audioWaveformSvg" class="absolute inset-0 w-full h-full opacity-60 text-blue-400 transition-opacity" preserveAspectRatio="none" viewBox="0 0 400 40">
+                                    <path fill="currentColor" d="M0,20 L4,14 L8,26 L12,10 L16,30 L20,16 L24,24 L28,8 L32,32 L36,15 L40,25 L44,12 L48,28 L52,18 L56,22 L60,6 L64,34 L68,14 L72,26 L76,10 L80,30 L84,18 L88,22 L92,16 L96,24 L100,20 L108,14 L112,26 L116,8 L120,32 L124,15 L128,25 L132,12 L136,28 L140,10 L144,30 L148,16 L152,24 L156,14 L160,26 L164,8 L168,32 L172,18 L176,22 L180,12 L184,28 L188,16 L192,24 L196,20 L204,12 L208,28 L212,6 L216,34 L220,14 L224,26 L228,10 L232,30 L236,15 L240,25 L244,12 L248,28 L252,18 L256,22 L260,8 L264,32 L268,14 L272,26 L276,16 L280,24 L284,12 L288,28 L292,20 L300,15 L304,25 L308,10 L312,30 L316,14 L320,26 L324,8 L328,32 L332,16 L336,24 L340,12 L344,28 L348,14 L352,26 L356,10 L360,30 L364,18 L368,22 L372,12 L376,28 L380,16 L384,24 L388,18 L392,22 L400,20 Z" opacity="0.55"></path>
+                                </svg>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 轨道 2：字幕片段轨 -->
+                    <div class="flex-1 flex items-center">
+                        <div class="w-24 shrink-0 border-r border-white/[0.05] h-full px-3 flex items-center justify-between">
+                            <span class="text-[11px] text-zinc-400 font-medium">字幕轨</span>
+                            <div class="flex items-center gap-1">
+                                <button onclick="toggleTrackMute(this, '字幕轨')" class="w-4 h-4 rounded text-[9px] font-bold bg-white/5 text-zinc-400 hover:text-white flex items-center justify-center">H</button>
+                            </div>
+                        </div>
+                        <div id="timelineSubtitleTrack" onclick="handleTimelineClick(event)" class="flex-1 h-full px-2 py-1.5 relative cursor-pointer">
+                            <!-- 由 JS 动态渲染字幕色块 -->
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 3.3 字幕与配音脚本编辑器 -->
+            <section class="flex-1 min-h-[180px] flex flex-col bg-studio-950 overflow-hidden">
+                <!-- 脚本工具栏 (紧凑分组 + 下拉收纳) -->
+                <div id="scriptToolbar" class="h-11 px-4 border-b border-white/[0.06] flex items-center justify-between shrink-0 bg-studio-900/40 relative z-20">
+                    <div class="flex items-center gap-2.5">
+                        <span class="text-xs font-semibold text-zinc-200">字幕与配音脚本</span>
+                        <span id="subtitleCountBadge" class="px-2 py-0.5 rounded-full bg-white/5 text-[10px] font-mono text-zinc-400 border border-white/[0.06]">0 条</span>
+                        <span id="bilingualBadge" class="hidden px-2 py-0.5 rounded-full bg-indigo-500/15 text-[10px] text-indigo-300 border border-indigo-500/25">双语已开启</span>
+                    </div>
+
+                    <span id="scriptStatus" role="status" aria-live="polite"></span>
+                    <div class="flex items-center gap-2">
+                        <!-- AI 助手下拉菜单 (收纳：生成字幕 / 润色控字数 / 一键翻译) -->
+                        <div class="relative">
+                            <button id="aiMenuBtn" onclick="toggleDropdown('aiMenu')" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 text-xs font-medium transition-all active:scale-95">
+                                <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+                                <span>AI 助手</span>
+                                <i data-lucide="chevron-down" class="w-3 h-3 opacity-70"></i>
+                            </button>
+                            <div id="aiMenu" class="dropdown-menu hidden absolute right-0 mt-1.5 w-48 rounded-xl bg-studio-850 border border-white/10 shadow-2xl p-1.5 z-30">
+                                <button onclick="closeAllDropdowns(); aiGenerateSubtitles()" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-zinc-200 hover:bg-white/10 transition-colors text-left">
+                                    <i data-lucide="wand-2" class="w-3.5 h-3.5 text-indigo-400"></i>
+                                    <div>
+                                        <div class="font-medium">AI 生成内容字幕</div>
+                                        <div class="text-[10px] text-zinc-500">视觉关键帧自动写稿</div>
+                                    </div>
+                                </button>
+                                <button onclick="closeAllDropdowns(); aiPolishSubtitles()" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-zinc-200 hover:bg-white/10 transition-colors text-left">
+                                    <i data-lucide="scissors" class="w-3.5 h-3.5 text-blue-400"></i>
+                                    <div>
+                                        <div class="font-medium">AI 润色 / 控字数</div>
+                                        <div class="text-[10px] text-zinc-500">精简文案适配语速</div>
+                                    </div>
+                                </button>
+                                <button onclick="closeAllDropdowns(); aiTranslateSubtitles()" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-zinc-200 hover:bg-white/10 transition-colors text-left">
+                                    <i data-lucide="languages" class="w-3.5 h-3.5 text-emerald-400"></i>
+                                    <div>
+                                        <div class="font-medium">一键双语翻译</div>
+                                        <div class="text-[10px] text-zinc-500">生成中英双语对照</div>
+                                    </div>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- 添加片段 -->
+                        <button onclick="addSubtitleRow()" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-200 border border-white/[0.06] text-xs font-medium transition-all">
+                            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                            <span class="hidden sm:inline">添加</span>
+                        </button>
+
+                        <!-- 字幕文件导入/导出下拉菜单 -->
+                        <div class="relative">
+                            <button onclick="toggleDropdown('srtMenu')" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-300 border border-white/[0.06] text-xs transition-all">
+                                <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
+                                <span class="hidden md:inline">SRT</span>
+                                <i data-lucide="chevron-down" class="w-3 h-3 opacity-60"></i>
+                            </button>
+                            <div id="srtMenu" class="dropdown-menu hidden absolute right-0 mt-1.5 w-36 rounded-xl bg-studio-850 border border-white/10 shadow-2xl p-1.5 z-30">
+                                <button onclick="closeAllDropdowns(); importSubs()" class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-zinc-200 hover:bg-white/10 transition-colors">
+                                    <i data-lucide="file-up" class="w-3.5 h-3.5 text-zinc-400"></i>
+                                    <span>导入 SRT</span>
+                                </button>
+                                <button onclick="closeAllDropdowns(); exportSRT()" class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-zinc-200 hover:bg-white/10 transition-colors">
+                                    <i data-lucide="file-down" class="w-3.5 h-3.5 text-blue-400"></i>
+                                    <span>导出 SRT</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="scriptFeedback" class="inline-feedback" aria-live="polite"></div>
+                <!-- 现代化脚本列表 -->
+                <div id="subtitleList" class="flex-1 overflow-y-auto p-3 space-y-2">
+                    <!-- 由 JS 动态渲染 -->
+                </div>
+            </section>
+        </main>
+
+        <!-- 4. 右侧属性检查器（标签页重构，彻底解决杂乱） -->
+        <aside class="hidden lg:flex w-80 xl:w-[330px] bg-studio-900 border-l border-white/[0.06] flex-col shrink-0 overflow-hidden">
+            <!-- 顶部 Segmented Tabs -->
+            <div class="p-3 border-b border-white/[0.06] shrink-0">
+                <div class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-studio-950 border border-white/[0.06]">
+                    <button id="tabBtn-voice" onclick="switchInspectorTab('voice')" class="inspector-tab-btn py-1.5 rounded-lg text-xs font-medium bg-studio-800 text-white shadow-sm transition-all">配音音色</button>
+                    <button id="tabBtn-subtitle" onclick="switchInspectorTab('subtitle')" class="inspector-tab-btn py-1.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-200 transition-all">字幕样式</button>
+                    <button id="tabBtn-engine" onclick="switchInspectorTab('engine')" class="inspector-tab-btn py-1.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-200 transition-all">AI 引擎</button>
+                </div>
+            </div>
+
+            <!-- 面板内容滚动区 -->
+            <div class="flex-1 overflow-y-auto p-4 space-y-4">
+
+                <!-- ===== TAB 1: 配音音色设置 ===== -->
+                <div id="tabPanel-voice" class="inspector-panel space-y-4">
+                    <!-- 音色选择与克隆/试听 -->
+                    <div class="space-y-2">
+                        <div class="flex items-center justify-between">
+                            <label class="text-xs font-semibold text-zinc-300">AI 主讲音色</label>
+                            <span class="text-[10px] text-blue-400">神经拟真引擎</span>
+                        </div>
+                        <div class="flex gap-2">
+                            <div class="relative flex-1">
+                                <select id="voiceSelect" onchange="updateVoiceSelection()" class="w-full appearance-none bg-studio-850 border border-white/10 hover:border-white/20 rounded-xl px-3 py-2.5 text-xs text-white focus:outline-none focus:border-blue-500 transition-colors cursor-pointer">
+                                    <option value="云希 · 男声">云希 (男) · 阳光沉稳</option>
+                                    <option value="晓晓 · 女声">晓晓 (女) · 温暖自然</option>
+                                    <option value="云扬 · 男声">云扬 (男) · 专业新闻解说</option>
+                                    <option value="晓伊 · 女声">晓伊 (女) · 活泼亲切</option>
+                                </select>
+                                <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-zinc-400 absolute right-3 top-3 pointer-events-none"></i>
+                            </div>
+                            <button onclick="openCloneModal()" title="克隆我的专属声音" class="px-2.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 text-xs font-medium flex items-center justify-center transition-all shrink-0 active:scale-95">
+                                <i data-lucide="dna" class="w-4 h-4"></i>
+                            </button>
+                            <button id="previewVoiceBtn" onclick="previewVoiceSound()" class="px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium flex items-center gap-1.5 transition-all shrink-0 shadow-md shadow-blue-600/20 active:scale-95">
+                                <i data-lucide="play" class="w-3.5 h-3.5 fill-current"></i>
+                                <span>试听</span>
+                            </button>
+                        </div>
+                        <div class="flex items-center gap-1">
+                            <button type="button" class="text-xs text-blue-400 px-2 py-1" onclick="runAction('voices')">刷新在线音色</button>
+                            <button type="button" class="text-xs text-blue-400 px-2 py-1" onclick="runAction('strip')">移除内封字幕</button>
+                        </div>
+                    </div>
+
+                    <!-- 声学参数滑块组 -->
+                    <div class="p-3.5 rounded-xl bg-studio-850/70 border border-white/[0.06] space-y-4">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-semibold text-zinc-300">声学微调</span>
+                            <button onclick="resetAudioSliders()" class="text-[10px] text-zinc-500 hover:text-blue-400 transition-colors">重置默认</button>
+                        </div>
+
+                        <!-- 语速 -->
+                        <div class="space-y-1.5">
+                            <div class="flex justify-between text-[11px]">
+                                <span class="text-zinc-400">语速</span>
+                                <span id="rateVal" class="font-mono text-blue-400">+10%</span>
+                            </div>
+                            <input id="rateSlider" type="range" min="-50" max="50" value="10" oninput="updateSliderLabel('rate', this.value, '%')" class="w-full studio-slider">
+                        </div>
+
+                        <!-- 音量 -->
+                        <div class="space-y-1.5">
+                            <div class="flex justify-between text-[11px]">
+                                <span class="text-zinc-400">音量增益</span>
+                                <span id="volVal" class="font-mono text-blue-400">+0%</span>
+                            </div>
+                            <input id="volSlider" type="range" min="-50" max="50" value="0" oninput="updateSliderLabel('vol', this.value, '%')" class="w-full studio-slider">
+                        </div>
+
+                        <!-- 音调 -->
+                        <div class="space-y-1.5">
+                            <div class="flex justify-between text-[11px]">
+                                <span class="text-zinc-400">音调起伏</span>
+                                <span id="pitchVal" class="font-mono text-blue-400">+0Hz</span>
+                            </div>
+                            <input id="pitchSlider" type="range" min="-20" max="20" value="0" oninput="updateSliderLabel('pitch', this.value, 'Hz')" class="w-full studio-slider">
+                        </div>
+                    </div>
+
+                    <!-- 对齐策略 -->
+                    <div class="p-3.5 rounded-xl bg-studio-850/70 border border-white/[0.06] space-y-2.5">
+                        <span class="text-xs font-semibold text-zinc-300 block">时间轴对齐策略</span>
+                        <div class="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-studio-950 border border-white/[0.05]">
+                            <button onclick="setAlignMode(this)" class="align-btn py-1.5 rounded-md text-[11px] font-medium bg-blue-600/20 text-blue-300 border border-blue-500/30 transition-all">按字幕时长对齐</button>
+                            <button onclick="setAlignMode(this)" class="align-btn py-1.5 rounded-md text-[11px] font-medium text-zinc-400 hover:text-zinc-200 border border-transparent transition-all">统一自然语速</button>
+                        </div>
+                    </div>
+
+                    <!-- 音频处理开关 -->
+                    <div class="p-3.5 rounded-xl bg-studio-850/70 border border-white/[0.06] space-y-3.5">
+                        <span class="text-xs font-semibold text-zinc-300 block">混音与人声处理</span>
+                        <label class="flex items-center justify-between cursor-pointer gap-2">
+                            <div>
+                                <span class="text-xs text-zinc-200 block">AI 人声分离 (保留原 BGM)</span>
+                                <span class="text-[10px] text-zinc-500">消除原片说话声，无损保留环境音与配乐</span>
+                            </div>
+                            <input type="checkbox" id="separate" onchange="separateMusic(this)" class="sr-only peer">
+                            <div class="w-9 h-5 bg-studio-700 rounded-full peer peer-checked:bg-indigo-500 relative after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4 shrink-0"></div>
+                        </label>
+                        <label class="flex items-center justify-between cursor-pointer">
+                            <span class="text-xs text-zinc-300">导出时生成 AI 配音</span>
+                            <input type="checkbox" checked class="sr-only peer">
+                            <div class="w-9 h-5 bg-studio-700 rounded-full peer peer-checked:bg-blue-600 relative after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4 shrink-0"></div>
+                        </label>
+                        <label class="flex items-center justify-between cursor-pointer">
+                            <span class="text-xs text-zinc-300">配音时完全静音原视频</span>
+                            <input type="checkbox" class="sr-only peer">
+                            <div class="w-9 h-5 bg-studio-700 rounded-full peer peer-checked:bg-blue-600 relative after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4 shrink-0"></div>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- ===== TAB 2: 字幕样式设置 ===== -->
+                <div id="tabPanel-subtitle" class="inspector-panel hidden space-y-4">
+                    <div class="p-3.5 rounded-xl bg-studio-850/70 border border-white/[0.06] space-y-4">
+                        <span class="text-xs font-semibold text-zinc-300 block">字号与视觉排版</span>
+
+                        <div class="space-y-1.5">
+                            <div class="flex justify-between text-[11px]">
+                                <span class="text-zinc-400">主字幕字号</span>
+                                <span id="subSizeVal" class="font-mono text-blue-400">42 px</span>
+                            </div>
+                            <input type="range" min="24" max="64" value="42" oninput="updateSubtitleFontSize(this.value)" class="w-full studio-slider">
+                        </div>
+
+                        <div class="space-y-1.5">
+                            <div class="flex justify-between text-[11px]">
+                                <span class="text-zinc-400">双语/注释字号</span>
+                                <span id="noteSizeVal" class="font-mono text-blue-400">30 px</span>
+                            </div>
+                            <input type="range" min="16" max="44" value="30" oninput="document.getElementById('noteSizeVal').textContent = this.value + ' px'" class="w-full studio-slider">
+                        </div>
+                    </div>
+
+                    <div class="p-3.5 rounded-xl bg-studio-850/70 border border-white/[0.06] space-y-3.5">
+                        <span class="text-xs font-semibold text-zinc-300 block">字幕输出选项</span>
+                        <label class="flex items-center justify-between cursor-pointer">
+                            <span class="text-xs text-zinc-300">硬字幕烧录至画面</span>
+                            <input type="checkbox" checked onchange="document.getElementById('videoSubtitleOverlay').classList.toggle('hidden', !this.checked)" class="sr-only peer">
+                            <div class="w-9 h-5 bg-studio-700 rounded-full peer peer-checked:bg-blue-600 relative after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4 shrink-0"></div>
+                        </label>
+                        <label class="flex items-center justify-between cursor-pointer">
+                            <span class="text-xs text-zinc-300">背景毛玻璃底框</span>
+                            <input type="checkbox" checked onchange="document.getElementById('liveSubtitleText').classList.toggle('bg-black/65', this.checked)" class="sr-only peer">
+                            <div class="w-9 h-5 bg-studio-700 rounded-full peer peer-checked:bg-blue-600 relative after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4 shrink-0"></div>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- ===== TAB 3: AI 引擎与 API 配置 ===== -->
+                <div id="tabPanel-engine" class="inspector-panel hidden space-y-4">
+                    <!-- 视频内容理解 -->
+                    <div class="p-3.5 rounded-xl bg-studio-850/70 border border-white/[0.06] space-y-3">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-semibold text-zinc-200">视频内容理解模型</span>
+                            <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">已就绪</span>
+                        </div>
+                        <div>
+                            <label class="text-[11px] text-zinc-400 block mb-1">推理服务</label>
+                            <select class="w-full bg-studio-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
+                                <option>本地离线视觉引擎 (默认)</option>
+                                <option>Gemini 视觉多模态</option>
+                                <option>OpenAI Compatible API</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="text-[11px] text-zinc-400 block mb-1">模型名称</label>
+                            <input type="text" value="qwen2.5-vl-local" class="w-full bg-studio-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
+                        </div>
+                        <div>
+                            <label class="text-[11px] text-zinc-400 block mb-1">接口密钥 (API Key)</label>
+                            <div class="flex gap-1.5">
+                                <input type="password" placeholder="本地离线模式无需填写" class="flex-1 bg-studio-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
+                                <button onclick="runAction('test')" class="px-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-300 border border-white/10 transition-colors">测试</button>
+                            </div>
+                        </div>
+                        <p class="text-[10px] text-zinc-500 leading-relaxed">自动抽取压缩关键帧，由视觉模型生成内容脚本，不依赖原视频人声。</p>
+                    </div>
+
+                    <!-- 配音服务回退策略 -->
+                    <div class="p-3.5 rounded-xl bg-studio-850/70 border border-white/[0.06] space-y-3">
+                        <span class="text-xs font-semibold text-zinc-200 block">TTS 配音服务路由</span>
+                        <div>
+                            <label class="text-[11px] text-zinc-400 block mb-1">容灾回退链</label>
+                            <select class="w-full bg-studio-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
+                                <option>自动回退 (Edge → 阿里云 → OpenAI)</option>
+                                <option>仅使用 Edge Neural TTS</option>
+                                <option>阿里云智能语音交互</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="text-[11px] text-zinc-400 block mb-1">云端备用密钥</label>
+                            <input type="password" placeholder="可选：配置备用云端 Key" class="w-full bg-studio-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 右侧检查器底部固定收口操作：一键合成配音 -->
+            <div class="p-3 border-t border-white/[0.06] bg-studio-900/95 shrink-0">
+                <button id="batchSynthBtn" onclick="batchSynthesizeAll()" class="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600/90 to-indigo-600/90 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-lg shadow-blue-600/15 transition-all active:scale-[0.98]">
+                    <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                    <span>一键合成配音</span>
+                </button>
+            </div>
+        </aside>
+    </div>
+
+    <!-- ==================== 克隆我的声音模态框 ==================== -->
+    <div id="cloneModal" class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-studio-900 border border-white/10 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div class="px-5 py-4 border-b border-white/[0.06] flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="dna" class="w-4 h-4 text-indigo-400"></i>
+                    <h3 class="text-sm font-semibold text-white">克隆我的专属声音</h3>
+                </div>
+                <button onclick="closeCloneModal()" class="text-zinc-400 hover:text-white p-1 rounded-lg hover:bg-white/5">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+            <div class="p-5 space-y-4">
+                <div>
+                    <label class="text-[11px] text-zinc-400 block mb-1.5">自定义音色名称</label>
+                    <input id="cloneVoiceName" type="text" value="我的专属解说音" class="w-full bg-studio-850 border border-white/10 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
+                </div>
+                <div onclick="selectSample()" class="border border-dashed border-indigo-500/40 bg-indigo-500/5 hover:bg-indigo-500/10 rounded-xl p-5 flex flex-col items-center text-center cursor-pointer transition-all">
+                    <i data-lucide="mic" class="w-6 h-6 text-indigo-400 mb-2"></i>
+                    <span class="text-xs font-medium text-zinc-200">上传 10~30 秒清晰人声干音</span>
+                    <span class="text-[10px] text-zinc-500 mt-1">支持 WAV · MP3 · M4A（无背景噪音效果最佳）</span>
+                </div>
+            </div>
+            <div class="px-5 py-3.5 bg-studio-950/60 border-t border-white/[0.06] flex justify-end gap-2">
+                <button onclick="closeCloneModal()" class="px-4 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-white hover:bg-white/5 transition-colors">取消</button>
+                <button onclick="startVoiceClone()" class="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-lg shadow-indigo-600/20 transition-all">立即提取并加入音色库</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== 导出视频模态框 ==================== -->
+    <div id="exportModal" class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-studio-900 border border-white/10 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+            <div class="px-5 py-4 border-b border-white/[0.06] flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <i data-lucide="clapperboard" class="w-4 h-4 text-blue-400"></i>
+                    <h3 class="text-sm font-semibold text-white">导出配音成片</h3>
+                </div>
+                <button onclick="closeExportModal()" class="text-zinc-400 hover:text-white p-1 rounded-lg hover:bg-white/5">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+            <div class="p-5 space-y-4">
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="text-[11px] text-zinc-400 block mb-1">导出分辨率</label>
+                        <select class="w-full bg-studio-850 border border-white/10 rounded-lg px-2.5 py-2 text-xs text-white">
+                            <option>1080P 全高清 (推荐)</option>
+                            <option>4K 超高清</option>
+                            <option>720P 极速预览</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="text-[11px] text-zinc-400 block mb-1">封装格式</label>
+                        <select class="w-full bg-studio-850 border border-white/10 rounded-lg px-2.5 py-2 text-xs text-white">
+                            <option>MP4 (H.264)</option>
+                            <option>MOV (ProRes)</option>
+                        </select>
+                    </div>
+                </div>
+                <div id="exportProgressWrap" class="hidden space-y-1.5">
+                    <div class="flex justify-between text-[11px]">
+                        <span class="text-blue-400">正在混合 AI 音轨并渲染硬字幕...</span>
+                        <span id="exportPercent" class="font-mono text-zinc-300">0%</span>
+                    </div>
+                    <div class="w-full h-1.5 bg-studio-800 rounded-full overflow-hidden">
+                        <div id="exportBar" class="h-full bg-gradient-to-r from-blue-500 to-indigo-500 transition-all duration-150" style="width: 0%"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="px-5 py-3.5 bg-studio-950/60 border-t border-white/[0.06] flex justify-end gap-2">
+                <button onclick="closeExportModal()" class="px-4 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-white hover:bg-white/5 transition-colors">取消</button>
+                <button id="startExportBtn" onclick="startExport()" class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-lg shadow-blue-600/20 transition-all">开始渲染导出</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== 交互逻辑脚本 ==================== -->
+    <script>
+        // 核心状态数据
+        let TOTAL_DURATION = 0;
+        let currentTime = 0.0;
+        let isPlaying = false;
+        let playInterval = null;
+        let activeSubId = 1;
+        let isBilingual = false;
+        let isAiAudioMode = true;
+        let isPortrait = false;
+        let snapEnabled = true;
+        let zoomLevel = 100;
+
+        // 撤销 / 重做历史栈
+        let undoStack = [];
+        let redoStack = [];
+
+        // 角色与情绪预设循环列表
+        const ROLE_PRESETS = [
+            { label: '旁白 · 自然', cls: 'bg-blue-500/15 text-blue-300 border-blue-500/30' },
+            { label: '角色A · 激动', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
+            { label: '角色B · 温柔', cls: 'bg-pink-500/15 text-pink-300 border-pink-500/30' },
+            { label: '解说 · 严肃', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' }
+        ];
+
+        // 预设的 AI 配音脚本数据
+        let subtitles = [];
+
+        // 历史记录快照保存
+        function saveHistory() {
+            changed();
+            undoStack.push(JSON.stringify(subtitles));
+            if (undoStack.length > 25) undoStack.shift();
+            redoStack = [];
+            updateUndoRedoUI();
+        }
+
+        function updateUndoRedoUI() {
+            const u = document.getElementById('undoBtn');
+            const r = document.getElementById('redoBtn');
+            if (u) u.disabled = undoStack.length === 0;
+            if (r) r.disabled = redoStack.length === 0;
+        }
+
+        function undoAction() {
+            if (undoStack.length === 0) return;
+            changed(); redoStack.push(JSON.stringify(subtitles));
+            subtitles = JSON.parse(undoStack.pop());
+            refreshCues();
+            updateUndoRedoUI();
+            showToast('已撤销上一步脚本操作', 'info');
+        }
+
+        function redoAction() {
+            if (redoStack.length === 0) return;
+            changed(); undoStack.push(JSON.stringify(subtitles));
+            subtitles = JSON.parse(redoStack.pop());
+            refreshCues();
+            updateUndoRedoUI();
+            showToast('已重做脚本操作', 'info');
+        }
+
+        // 格式化时间码
+        function formatTimecode(sec) {
+            const m = Math.floor(sec / 60);
+            const s = Math.floor(sec % 60);
+            const cs = Math.floor((sec % 1) * 100);
+            return `${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+        }
+
+        function formatShortTime(sec) {
+            const m = Math.floor(sec / 60);
+            const s = (sec % 60).toFixed(1);
+            return `${String(m).padStart(2, '0')}:${s.padStart(4, '0')}`;
+        }
+
+        // 渲染脚本列表与时间轴字幕块
+        function renderSubtitles() {
+            const listEl = document.getElementById('subtitleList');
+            const trackEl = document.getElementById('timelineSubtitleTrack');
+            const badge = document.getElementById('subtitleCountBadge');
+            if (!listEl || !trackEl) return;
+
+            listEl.innerHTML = '';
+            trackEl.innerHTML = '';
+            badge.textContent = `${subtitles.length} 条`;
+
+            subtitles.forEach((sub, idx) => {
+                const isActive = sub.id === activeSubId || multiSelection.has(sub.id);
+                const role = ROLE_PRESETS[sub.roleIdx || 0];
+
+                // 1. 渲染脚本卡片行
+                const row = document.createElement('div');
+                row.className = `group flex items-start sm:items-center gap-2.5 p-2.5 rounded-xl border transition-all cursor-pointer ${
+                    isActive
+                        ? 'bg-blue-500/10 border-blue-500/40 shadow-sm'
+                        : 'bg-studio-900/60 border-white/[0.05] hover:border-white/15 hover:bg-studio-850/80'
+                }`;
+                row.onclick = (event) => {
+                    if(event.ctrlKey || event.metaKey){if(multiSelection.has(sub.id))multiSelection.delete(sub.id);else multiSelection.add(sub.id);renderSubtitles();return}
+                    activeSubId = sub.id;
+                    seekTime(sub.start);
+                };
+
+                row.innerHTML = `
+                    <div class="w-5 text-center font-mono text-[11px] mt-1 sm:mt-0 ${isActive ? 'text-blue-400 font-semibold' : 'text-zinc-500'}">
+                        ${String(idx + 1).padStart(2, '0')}
+                    </div>
+                    <div class="hidden xl:flex items-center gap-1 shrink-0 font-mono text-[10px]">
+                        <span class="px-1.5 py-0.5 rounded bg-studio-950/80 text-zinc-300 border border-white/[0.06]">${formatShortTime(sub.start)}</span>
+                        <span class="text-zinc-600">→</span>
+                        <span class="px-1.5 py-0.5 rounded bg-studio-950/80 text-zinc-400 border border-white/[0.06]">${formatShortTime(sub.end)}</span>
+                    </div>
+                    <button onclick="event.stopPropagation(); cycleRole(${sub.id})" title="点击切换本句配音角色与情绪" class="px-2 py-0.5 rounded-full text-[10px] font-medium border shrink-0 transition-transform active:scale-95 ${role.cls}">
+                        ${role.label}
+                    </button>
+                    <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+                        <input type="text"
+                            value="${escapeHtml(sub.text)}"
+                            onclick="event.stopPropagation()"
+                            oninput="updateSubText(${sub.id}, this.value)"
+                            class="w-full bg-transparent text-xs text-zinc-100 focus:outline-none focus:bg-studio-950/70 focus:px-2 py-0.5 rounded-md transition-all"
+                            placeholder="输入配音字幕内容..."
+                        />
+                        ${isBilingual && sub.en ? `<div class="text-[10px] text-zinc-400 truncate px-0.5">${escapeHtml(sub.en)}</div>` : ''}
+                    </div>
+                    <span class="hidden sm:inline-block text-[10px] font-mono text-zinc-500 w-9 text-right shrink-0" id="charCount-${sub.id}">
+                        ${sub.text.length}字
+                    </span>
+                    <div class="flex items-center gap-0.5 shrink-0">
+                        <button onclick="event.stopPropagation(); insertPause(${sub.id})" title="在句中插入 0.5s 停顿" class="opacity-0 group-hover:opacity-100 ${isActive ? 'opacity-100' : ''} px-1.5 py-1 rounded-md text-[10px] text-zinc-400 hover:text-amber-300 hover:bg-amber-500/10 transition-all flex items-center gap-0.5">
+                            <i data-lucide="timer" class="w-3 h-3"></i>
+                            <span class="hidden lg:inline">停顿</span>
+                        </button>
+                        <button onclick="event.stopPropagation(); insertPronunciation(${sub.id})" title="标注多音字纠音" class="opacity-0 group-hover:opacity-100 ${isActive ? 'opacity-100' : ''} px-1.5 py-1 rounded-md text-[10px] text-zinc-400 hover:text-emerald-300 hover:bg-emerald-500/10 transition-all flex items-center gap-0.5">
+                            <i data-lucide="spell-check" class="w-3 h-3"></i>
+                            <span class="hidden lg:inline">纠音</span>
+                        </button>
+                        <button onclick="event.stopPropagation(); previewVoiceSound(${sub.id})" title="试听本句配音" class="p-1.5 rounded-lg text-zinc-400 hover:text-blue-400 hover:bg-blue-500/10 transition-colors">
+                            <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
+                        </button>
+                        <button onclick="event.stopPropagation(); deleteSubtitle(${sub.id})" title="删除片段" class="p-1.5 rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors">
+                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                        </button>
+                    </div>
+                `;
+                row.ondblclick = () => editCue(sub.id);
+                row.querySelector("input").onfocus = () => {player.pause();saveHistory()};
+                listEl.appendChild(row);
+
+                // 2. 渲染时间轴字幕条块
+                const leftPct = ((sub.start-viewStart()) / viewSpan()) * 100;
+                const widthPct = Math.max(3, ((sub.end - sub.start) / viewSpan()) * 100);
+                const block = document.createElement('div');
+                block.className = `absolute top-1.5 bottom-1.5 rounded-md px-2 flex items-center overflow-hidden border text-[10px] truncate transition-all cursor-pointer ${
+                    isActive
+                        ? 'bg-indigo-500/35 border-indigo-400 text-white z-10'
+                        : 'bg-zinc-800/90 border-white/10 text-zinc-300 hover:border-indigo-400/50'
+                }`;
+                block.style.left = `calc(${leftPct}% + 4px)`;
+                block.style.width = `calc(${widthPct}% - 6px)`;
+                block.textContent = sub.text;
+                block.onclick = (e) => {
+                    e.stopPropagation();
+                    activeSubId = sub.id;
+                    seekTime(sub.start);
+                };
+                trackEl.appendChild(block);
+            });
+
+            updateLiveSubtitle();
+            lucide.createIcons();
+        }
+
+        // 实时更新字幕文本
+        function updateSubText(id, val) {
+            const target = subtitles.find(s => s.id === id);
+            if (target) {
+                target.text = val; target.en=""; target.spoken=""; changed();
+                const counter = document.getElementById(`charCount-${id}`);
+                if (counter) counter.textContent = `${val.length}字`;
+                updateLiveSubtitle();
+            }
+        }
+
+        // 添加新字幕行
+        function addSubtitleRow() {
+            if (!activeMedia) return showToast("请先导入视频","warn");
+            saveHistory();
+            const lastEnd = subtitles.length > 0 ? subtitles[subtitles.length - 1].end : 0;
+            const newStart = Math.min(Math.max(0,TOTAL_DURATION - 1), +(lastEnd + 0.3).toFixed(1));
+            const newEnd = Math.min(TOTAL_DURATION, +(newStart + 3.0).toFixed(1));
+            const newId = Date.now();
+            subtitles.push({
+                id: newId,
+                start: newStart,
+                end: newEnd,
+                roleIdx: 0,
+                text: '在此输入新的 AI 配音文案...',
+                en: ''
+            });
+            activeSubId = newId;
+            renderSubtitles();
+            showToast('已添加新字幕片段', 'success');
+        }
+
+        // 删除字幕行
+        function deleteSubtitle(id) {
+            saveHistory();
+            subtitles = subtitles.filter(s => s.id !== id);
+            renderSubtitles();
+            showToast('已移除该字幕片段（可点击顶部撤销）', 'info');
+        }
+
+        // 切换单句角色与情绪标签
+        function cycleRole(id) {
+            saveHistory();
+            const target = subtitles.find(s => s.id === id);
+            if (target) {
+                target.roleIdx = ((target.roleIdx || 0) + 1) % ROLE_PRESETS.length;
+                renderSubtitles();
+                showToast(`已切换本句风格为「${ROLE_PRESETS[target.roleIdx].label}」`, 'info');
+            }
+        }
+
+        // 插入 0.5s 停顿标记
+
+        // 插入多音字纠音标记
+
+        // AI 润色 / 控字数
+
+        // 一键双语翻译
+
+        // 导出 SRT 字幕文件
+
+        // 模拟 AI 自动生成字幕
+
+        // A/B 原声与 AI 配音对比切换
+        function toggleAudioCompare() {
+            isAiAudioMode = !isAiAudioMode; syncSound();
+            const btn = document.getElementById('abCompareBtn');
+            const text = document.getElementById('abCompareText');
+            const badge = document.getElementById('audioModeBadge');
+            if (isAiAudioMode) {
+                btn.className = 'hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-blue-500/15 text-blue-300 border border-blue-500/30 hover:bg-blue-500/25 transition-all';
+                text.textContent = 'AI 配音';
+                badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse"></span><span>AI 配音监听中</span>';
+                badge.className = 'absolute top-2.5 left-2.5 z-20 px-2 py-0.5 rounded-md bg-blue-500/20 border border-blue-500/30 backdrop-blur-md text-[10px] font-medium text-blue-300 flex items-center gap-1.5';
+                showToast('已切换至：AI 配音输出', 'info');
+            } else {
+                btn.className = 'hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition-all';
+                text.textContent = '视频原声';
+                badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span><span>原视频声音对比</span>';
+                badge.className = 'absolute top-2.5 left-2.5 z-20 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/30 backdrop-blur-md text-[10px] font-medium text-amber-300 flex items-center gap-1.5';
+                showToast('已切换至：原视频声音 (A/B 对比)', 'info');
+            }
+        }
+
+        // 16:9 / 9:16 画幅切换
+        function toggleAspectRatio() {
+            isPortrait = !isPortrait;
+            const frame = document.getElementById('videoPlayerFrame');
+            const label = document.getElementById('aspectLabel');
+            if (isPortrait) {
+                frame.classList.remove('w-full', 'max-w-2xl', 'aspect-video');
+                frame.classList.add('h-full', 'aspect-[9/16]');
+                label.textContent = '9:16';
+                showToast('已切换至竖屏 9:16 短视频画幅预览', 'info');
+            } else {
+                frame.classList.remove('h-full', 'aspect-[9/16]');
+                frame.classList.add('w-full', 'max-w-2xl', 'aspect-video');
+                label.textContent = '16:9';
+                showToast('已切换至横屏 16:9 标准画幅预览', 'info');
+            }
+        }
+
+        // 时间轴磁吸开关 & 缩放
+        function toggleSnap() {
+            snapEnabled = !snapEnabled;
+            const btn = document.getElementById('snapBtn');
+            btn.className = snapEnabled
+                ? 'p-0.5 rounded text-blue-400 bg-blue-500/15 hover:bg-blue-500/25 transition-colors'
+                : 'p-0.5 rounded text-zinc-500 hover:text-zinc-200 hover:bg-white/10 transition-colors';
+            showToast(snapEnabled ? '时间轴智能磁吸对齐已开启' : '时间轴磁吸已关闭', 'info');
+        }
+
+
+        // 轨道静音/独奏切换
+
+
+        // 播放 / 暂停控制
+
+
+
+        function syncPlaybackUI() {
+            document.getElementById('currentTimeDisplay').textContent = formatTimecode(currentTime);
+            updatePlayheadUI();
+
+            const matched = subtitles.find(s => currentTime >= s.start && currentTime <= s.end);
+            if (matched && matched.id !== activeSubId) {
+                activeSubId = matched.id;
+                renderSubtitles();
+            } else {
+                updateLiveSubtitle();
+            }
+        }
+
+        function updatePlayheadUI() {
+            const ruler = document.getElementById('timelineRuler');
+            const playhead = document.getElementById('playhead');
+            if (!ruler || !playhead) return;
+            const trackWidth = ruler.clientWidth;
+            const offset = 96 + ((currentTime-viewStart()) / viewSpan()) * trackWidth;
+            playhead.style.left = `${offset}px`;
+        }
+
+        // 更新视频画面上的实时字幕
+        function updateLiveSubtitle() {
+            const matched = subtitles.find(s => currentTime >= s.start && currentTime <= s.end) ;
+            const overlay = document.getElementById('videoSubtitleOverlay');
+            const textEl = document.getElementById('liveSubtitleText');
+            const enEl = document.getElementById('liveSubtitleEn');
+            if (matched && matched.text.trim()) {
+                overlay.classList.remove('opacity-0');
+                textEl.textContent = matched.text;
+                if (isBilingual && matched.en) {
+                    enEl.textContent = matched.en;
+                    enEl.classList.remove('hidden');
+                } else {
+                    enEl.classList.add('hidden');
+                }
+            } else {
+                overlay.classList.add('opacity-0');
+            }
+        }
+
+        // 右侧检查器标签页切换
+        function switchInspectorTab(tab) {
+            document.querySelectorAll('.inspector-panel').forEach(p => p.classList.add('hidden'));
+            document.querySelectorAll('.inspector-tab-btn').forEach(b => {
+                b.className = 'inspector-tab-btn py-1.5 rounded-lg text-xs font-medium text-zinc-400 hover:text-zinc-200 transition-all';
+            });
+            const panel = document.getElementById(`tabPanel-${tab}`);
+            const btn = document.getElementById(`tabBtn-${tab}`);
+            if (panel) panel.classList.remove('hidden');
+            if (btn) btn.className = 'inspector-tab-btn py-1.5 rounded-lg text-xs font-medium bg-studio-800 text-white shadow-sm transition-all';
+        }
+
+        // 左侧极简导航联动
+        function setNavTab(btn, type) {
+            document.querySelectorAll('.nav-rail-btn').forEach(b => {
+                b.className = 'nav-rail-btn w-full py-2 rounded-xl flex flex-col items-center gap-1 text-zinc-400 hover:text-zinc-200 hover:bg-white/5 border border-transparent transition-all';
+            });
+            btn.className = 'nav-rail-btn w-full py-2 rounded-xl flex flex-col items-center gap-1 bg-blue-500/15 text-blue-400 border border-blue-500/25 transition-all';
+            if (type === 'sub') switchInspectorTab('subtitle');
+            if (type === 'voice') switchInspectorTab('voice');
+        }
+
+        // 音色选择与滑块更新
+        function updateVoiceSelection() {
+            const val = document.getElementById('voiceSelect').selectedOptions[0]?.text || "";
+            document.getElementById('timelineVoiceLabel').textContent = val;
+            showToast(`已切换主讲音色为「${val}」`, 'info');
+        }
+
+        function updateSliderLabel(key, val, unit) {
+            const prefix = Number(val) >= 0 ? '+' : '';
+            document.getElementById(`${key}Val`).textContent = `${prefix}${val}${unit}`;
+        }
+
+        function resetAudioSliders() {
+            document.getElementById('rateSlider').value = 0;
+            document.getElementById('volSlider').value = 0;
+            document.getElementById('pitchSlider').value = 0;
+            updateSliderLabel('rate', 0, '%');
+            updateSliderLabel('vol', 0, '%');
+            updateSliderLabel('pitch', 0, 'Hz');
+            showToast('声学参数已重置为默认', 'info');
+        }
+
+        function setAlignMode(btn) {
+            natural = btn === document.querySelectorAll(".align-btn")[1];
+            document.querySelectorAll('.align-btn').forEach(b => {
+                b.className = 'align-btn py-1.5 rounded-md text-[11px] font-medium text-zinc-400 hover:text-zinc-200 border border-transparent transition-all';
+            });
+            btn.className = 'align-btn py-1.5 rounded-md text-[11px] font-medium bg-blue-600/20 text-blue-300 border border-blue-500/30 transition-all';
+        }
+
+        function updateSubtitleFontSize(val) {
+            document.getElementById('subSizeVal').textContent = `${val} px`;
+            const scaled = Math.max(12, Math.round(val * 0.36));
+            document.getElementById('liveSubtitleText').style.fontSize = `${scaled}px`;
+        }
+
+
+        // 一键合成配音
+
+        // 模拟导入新素材
+        let mediaCounter = 1;
+
+        // 声音克隆模态框控制
+        function openCloneModal() {
+            const modal = document.getElementById('cloneModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeCloneModal() {
+            const modal = document.getElementById('cloneModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+
+        // 导出视频模态框控制
+        function openExportModal() {
+            const modal = document.getElementById('exportModal');
+            document.getElementById('exportProgressWrap').classList.add('hidden');
+            document.getElementById('exportBar').style.width = '0%';
+            document.getElementById('startExportBtn').disabled = false;
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeExportModal() {
+            const modal = document.getElementById('exportModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+
+        // 下拉菜单通用控制
+        function toggleDropdown(id) {
+            const target = document.getElementById(id);
+            const isHidden = target.classList.contains('hidden');
+            closeAllDropdowns();
+            if (isHidden) target.classList.remove('hidden');
+        }
+
+        function closeAllDropdowns() {
+            document.querySelectorAll('.dropdown-menu').forEach(el => el.classList.add('hidden'));
+        }
+
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('.relative')) closeAllDropdowns();
+        });
+
+        // 快捷键支持（空格播放/暂停、Ctrl+Z 撤销、Ctrl+Y 重做）
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') {
+                e.preventDefault();
+                togglePlay();
+            }
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+                if (e.target.tagName !== 'INPUT') {
+                    e.preventDefault();
+                    undoAction();
+                }
+            }
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+                if (e.target.tagName !== 'INPUT') {
+                    e.preventDefault();
+                    redoAction();
+                }
+            }
+        });
+
+        window.addEventListener('resize', updatePlayheadUI);
+
+        // 初始化渲染
+        window.onload = function () {
+            renderSubtitles();
+            updatePlayheadUI();
+            updateUndoRedoUI();
+            lucide.createIcons();
+        };
+    </script>
+<script src="web/studio.js"></script>
+</body>
+</html>

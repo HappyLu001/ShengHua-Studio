@@ -1,0 +1,28 @@
+﻿$ErrorActionPreference = 'Stop'
+$projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+Set-Location $projectRoot
+$artifactVersion = '0.5.0-webview'
+
+python -m PyInstaller --noconfirm --workpath build/webview --distpath dist/webview ShengHua.spec
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }
+
+$packageRoot = Join-Path $projectRoot 'build\package\ShengHua'
+$releaseRoot = Join-Path $projectRoot 'release'
+$licenseTarget = Join-Path $packageRoot 'licenses'
+New-Item -ItemType Directory -Force -Path $packageRoot, $licenseTarget, $releaseRoot | Out-Null
+Copy-Item '.\dist\webview\ShengHua.exe' $packageRoot
+Copy-Item '.\README.md', '.\THIRD_PARTY_NOTICES.md' $packageRoot
+Copy-Item '.\packaging\licenses\*' $licenseTarget -Force
+
+$edgeLicense = python -c "import importlib.metadata as m; print(m.distribution('edge-tts').locate_file('edge_tts-7.3.1.dist-info/licenses/LICENSE'))"
+if (-not (Test-Path -LiteralPath $edgeLicense)) { throw 'edge-tts license file was not found.' }
+Copy-Item -LiteralPath $edgeLicense -Destination (Join-Path $licenseTarget 'edge-tts-LICENSE.txt')
+
+$artifact = Join-Path $releaseRoot "ShengHua-$artifactVersion-Windows-x64.zip"
+$checksum = "$artifact.sha256"
+Remove-Item -LiteralPath $artifact, $checksum -Force -ErrorAction SilentlyContinue
+Compress-Archive -Path "$packageRoot\*" -DestinationPath $artifact -CompressionLevel Optimal
+$hash = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash
+Set-Content -LiteralPath $checksum -Value "$hash  $([IO.Path]::GetFileName($artifact))" -Encoding ascii
+Write-Host "Completed: $artifact"
+Write-Host "SHA-256: $hash"

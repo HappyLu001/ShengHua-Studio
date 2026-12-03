@@ -48,4 +48,10 @@ python -m unittest discover -s tests -q
 
 构建完成后，可从 `dist/webview/ShengHua.exe` 启动客户端。`release/` 下生成包含程序和第三方声明的 Windows 压缩包及 SHA-256 校验文件。桌面入口在 `desktop_app.py`，字幕和配音处理在 `app.py`，界面由 `shenghua_studio_redesign.html` 与 `web/` 提供。
 
+## 许可证
+
+声画项目的自有源码采用 **Mozilla Public License 2.0（MPL-2.0）**，完整条款见 [LICENSE](LICENSE)。
+
+你可以使用、修改和商用声画。分发客户端或其修改版时，须让接收者能够取得该版本中受 MPL 保护的文件源码（含修改），并告知获取方式。独立新增且不含受保护代码的文件可以采用其他许可证。
+
 第三方组件的来源及许可见 [第三方组件声明](THIRD_PARTY_NOTICES.md) 和 [随附许可证](packaging/licenses/)。

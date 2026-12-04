@@ -73,8 +73,9 @@ TTS_PROVIDER_AUTO = "自动回退（Edge → 阿里云 → OpenAI）"
 TTS_PROVIDER_EDGE = "Edge TTS（免费）"
 TTS_PROVIDER_QWEN = "阿里云百炼 TTS"
 TTS_PROVIDER_OPENAI = "OpenAI TTS"
+TTS_PROVIDER_CLONE = "本地克隆音色（ZipVoice）"
+TTS_PROVIDER_LOCAL = "内置离线配音（MeloTTS）"
 TTS_PROVIDER_DEFAULTS = {
-    TTS_PROVIDER_AUTO: {"base_url": "", "model": "", "env": ""},
     TTS_PROVIDER_EDGE: {"base_url": "", "model": "edge-tts", "env": ""},
     TTS_PROVIDER_QWEN: {
         "base_url": "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
@@ -86,6 +87,8 @@ TTS_PROVIDER_DEFAULTS = {
         "model": "gpt-4o-mini-tts",
         "env": "OPENAI_API_KEY",
     },
+    TTS_PROVIDER_CLONE: {"base_url": "", "model": "zipvoice-distill-int8-v1", "env": ""},
+    TTS_PROVIDER_LOCAL: {"base_url": "", "model": "melo-zh-en-int8-a0d5c6a", "env": ""},
 }
 QWEN_TTS_VOICES = {
     "芊悦（女 · 亲切自然）": "Cherry",
@@ -506,7 +509,7 @@ def synthesize_cloud_tts(
     if config.provider == TTS_PROVIDER_OPENAI:
         if len(body) <= 1024 or "json" in content_type.lower():
             detail = body[:800].decode("utf-8", errors="replace")
-            raise RuntimeError(f"OpenAI TTS 未返回有效音频：{detail}")
+            raise RuntimeError(f"{config.provider} 未返回有效音频：{detail}")
         target.write_bytes(body)
         return
     try:
@@ -532,6 +535,32 @@ def synthesize_cloud_tts(
         raise RuntimeError("阿里云 TTS 音频下载失败。") from error
 
 
+def cue_rate_for(cue, rate):
+    offset = {"激动": 15, "温柔": -12, "严肃": -6}.get(cue.role, 0)
+    return f"{max(-50, min(100, int(rate.rstrip('%')) + offset)):+d}%"
+
+
+def cue_cache_dir(text, config, rate, volume, pitch):
+    model = config.model
+    return tts_cache_root() / tts_cache_key(text, config.voice, rate, volume, pitch, config.provider, model)
+
+
+def cue_providers(cue, configs):
+    return [replace(c, voice=cue.voice) if cue.voice and cue.voice_provider == c.provider else c for c in configs]
+
+
+def cached_audio(directory):
+    audio = directory / "audio.mp3"
+    return audio.is_file() and audio.stat().st_size > 1024
+
+
+def cue_is_cached(cue, configs, rate, volume, pitch):
+    text = (cue.spoken or cue.text).replace("\n", " ").strip()
+    configs = cue_providers(cue, configs)
+    return all(any(cached_audio(cue_cache_dir(part.strip(), c, cue_rate_for(cue, rate), volume, pitch))
+                   for c in configs) for part in text.split("[停顿]") if part.strip())
+
+
 async def synthesize_cues(
     cues: list[Cue],
     voice: str,
@@ -544,6 +573,7 @@ async def synthesize_cues(
     progress: Callable[[str], None] | None = None,
     cancelled: Callable[[], bool] | None = None,
     providers: list[TTSProviderConfig] | None = None,
+    force: bool = False,
 ) -> list[Path]:
     """Synthesize cues with provider fallback and a content-addressed cache."""
     provider_configs = providers or [TTSProviderConfig(TTS_PROVIDER_EDGE, voice, model="edge-tts")]
@@ -555,8 +585,7 @@ async def synthesize_cues(
         if cancelled is not None and cancelled():
             raise RenderCancelled("已取消配音生成。")
         text = (cue.spoken or cue.text).replace("\n", " ").strip()
-        offset = {"激动": 15, "温柔": -12, "严肃": -6}.get(cue.role, 0)
-        cue_rate = f"{max(-50, min(100, int(rate.rstrip('%')) + offset)):+d}%"
+        cue_rate = cue_rate_for(cue, rate)
         if "[停顿]" in text:
             segments = text.split("[停顿]")
             inputs, labels = [], []
@@ -565,7 +594,7 @@ async def synthesize_cues(
                     directory = work_dir / f"part_{index}_{part_index}"
                     directory.mkdir(exist_ok=True)
                     part_cue = replace(cue,text=part,spoken=part)
-                    paths = await synthesize_cues([part_cue],voice,directory,ffmpeg,True,rate,volume,pitch,progress,cancelled,providers)
+                    paths = await synthesize_cues([part_cue],voice,directory,ffmpeg,True,rate,volume,pitch,progress,cancelled,providers,force)
                     inputs.extend(["-i",str(paths[0])])
                     labels.append(f"[{len(labels)}:a]")
                 if part_index+1<len(segments):
@@ -579,16 +608,17 @@ async def synthesize_cues(
             continue
         target: Path | None = None
         provider_errors: list[str] = []
-        for provider_index in range(active_provider_index, len(provider_configs)):
-            config = provider_configs[provider_index]
-            if cue.voice and cue.voice_provider == config.provider:
-                config = replace(config,voice=cue.voice)
-            cache_dir = tts_cache_root() / tts_cache_key(
-                text, config.voice, cue_rate, volume, pitch, config.provider, config.model
-            )
+        configs = cue_providers(cue, provider_configs)
+        order = list(range(active_provider_index, len(configs)))
+        if not force:
+            hits = [i for i, c in enumerate(configs) if cached_audio(cue_cache_dir(text, c, cue_rate, volume, pitch))]
+            order = list(dict.fromkeys(hits + order))
+        for provider_index in order:
+            config = configs[provider_index]
+            cache_dir = cue_cache_dir(text, config, cue_rate, volume, pitch)
             cache_audio = cache_dir / "audio.mp3"
             cache_metadata = cache_dir / "metadata.jsonl"
-            if cache_audio.is_file() and cache_audio.stat().st_size > 1024:
+            if not force and cached_audio(cache_dir):
                 target = cache_audio
                 active_provider_index = provider_index
                 if progress is not None:
@@ -636,23 +666,23 @@ async def synthesize_cues(
                         if metadata_target.is_file():
                             os.replace(metadata_target, cache_metadata)
                     else:
-                        await asyncio.to_thread(
-                            synthesize_cloud_tts,
-                            config,
-                            text,
-                            download,
-                            rate=cue_rate,
-                            volume=volume,
-                            pitch=pitch,
-                        )
+                        if config.provider == TTS_PROVIDER_CLONE:
+                            from local_clone import synthesize as clone_speech
+                            await asyncio.to_thread(clone_speech, text, download, config.voice)
+                        elif config.provider == TTS_PROVIDER_LOCAL:
+                            from offline_voice import synthesize
+                            await asyncio.to_thread(synthesize, text, download)
+                        else:
+                            await asyncio.to_thread(synthesize_cloud_tts, config, text, download,
+                                                    rate=cue_rate, volume=volume, pitch=pitch)
                         if not download.is_file() or download.stat().st_size <= 1024:
                             raise RuntimeError(f"{config.provider} 没有返回有效音频。")
                         audio_filters: list[str] = []
-                        if config.provider == TTS_PROVIDER_QWEN:
+                        if config.provider in (TTS_PROVIDER_QWEN, TTS_PROVIDER_LOCAL, TTS_PROVIDER_CLONE):
                             pitch_factor = _pitch_factor(pitch)
                             audio_filters.extend(
                                 [
-                                    f"asetrate=48000*{pitch_factor:.4f}",
+                                    "aresample=48000", f"asetrate=48000*{pitch_factor:.4f}",
                                     "aresample=48000",
                                     f"atempo={_percent_factor(cue_rate) / pitch_factor:.4f}",
                                 ]
@@ -869,7 +899,7 @@ def sample_video_frames(
         raise ValueError("视频时长无效，无法生成内容字幕。")
     work_dir.mkdir(parents=True, exist_ok=True)
     count = min(max_frames, max(1, math.ceil(duration / 3.0)))
-    times = [min(duration - 0.05, max(0.0, duration * (index + 0.5) / count)) for index in range(count)]
+    times = [max(0.0, min(duration - 0.05, duration * (index + 0.5) / count)) for index in range(count)]
     frames: list[tuple[float, Path]] = []
     for index, timestamp in enumerate(times):
         progress(f"正在抽取关键画面（{index + 1}/{count}）…")
@@ -899,6 +929,34 @@ def sample_video_frames(
     return duration, frames
 
 
+def visual_caption_boundaries(frame_times: list[float], duration: float) -> list[float]:
+    return [0.0, *((left + right) / 2 for left, right in zip(frame_times, frame_times[1:])), duration]
+
+
+def caption_limits(boundaries: list[float], rate: str) -> list[int]:
+    # Allow a quarter second for a pause. Faster TTS should not invite denser copy.
+    speed = max(0.5, min(1.0, 1 + int(rate.rstrip("%")) / 100))
+    return [max(0, min(36, math.floor((end - start - 0.25) * 3.5 * speed)))
+            for start, end in zip(boundaries, boundaries[1:])]
+
+
+def validate_caption_batch(content: str, expected: set[int]) -> dict[int, str]:
+    items = _parse_json_object(content).get("items")
+    if not isinstance(items, list):
+        raise RuntimeError("AI 内容字幕结果缺少 items 数组。")
+    texts = {}
+    for item in items:
+        if not isinstance(item, dict) or not str(item.get("index", "")).isdigit():
+            raise RuntimeError("AI 内容字幕返回了无效的画面索引。")
+        index = int(item["index"])
+        if index in texts or not isinstance(item.get("text"), str):
+            raise RuntimeError("AI 内容字幕索引重复或缺少正文。")
+        texts[index] = to_simplified_chinese(" ".join(item["text"].split()))
+    if texts.keys() != expected:
+        raise RuntimeError("AI 内容字幕返回的画面索引不完整，请重试或更换视觉模型。")
+    return texts
+
+
 def visual_items_to_cues(
     frame_times: list[float],
     duration: float,
@@ -918,9 +976,7 @@ def visual_items_to_cues(
             continue
         if 0 <= index < len(frame_times):
             texts[index] = text
-    boundaries = [0.0]
-    boundaries.extend((left + right) / 2 for left, right in zip(frame_times, frame_times[1:]))
-    boundaries.append(duration)
+    boundaries = visual_caption_boundaries(frame_times, duration)
     cues: list[Cue] = []
     for index in range(len(frame_times)):
         text = texts.get(index, "")
@@ -942,6 +998,7 @@ def generate_visual_caption_cues(
     video: Path,
     config: AIProviderConfig,
     progress: Callable[[str], None],
+    *, rate: str = "+0%",
 ) -> list[Cue]:
     """Generate timed Chinese content captions from sampled video frames."""
     if not config.enabled:
@@ -950,12 +1007,16 @@ def generate_visual_caption_cues(
         "你是无声视频的中文内容字幕编写器。根据按时间顺序提供的视频画面，描述观众实际能看到的"
         "场景、人物动作和明显变化。文字应客观、简洁、自然，适合直接作为屏幕字幕和旁白。"
         "不得虚构对话、声音、身份、因果或画面外信息；不要使用‘画面中’‘镜头里’等套话。"
+        "每段有独立的字数上限（含标点）。先看可用时长，只写这段能从容念完的一个动作或变化；"
+        "省略次要背景，英文、数字或缩写若念起来较长须再精简。上限不是目标，无需凑字数。"
         "每张画面必须返回一次对应 index；若与上一张没有值得描述的新信息，text 返回空字符串。"
         "只返回 JSON 对象，格式为："
         '{"items":[{"index":0,"text":"一名男子走进厨房"}]}。'
     )
     with tempfile.TemporaryDirectory(prefix="shenghua-vision-") as temp_name:
         duration, frames = sample_video_frames(video, Path(temp_name), progress)
+        boundaries = visual_caption_boundaries([t for t, _ in frames], duration)
+        limits = caption_limits(boundaries, rate)
         all_items: list[object] = []
         batch_size = 6
         total_batches = math.ceil(len(frames) / batch_size)
@@ -974,7 +1035,11 @@ def generate_visual_caption_cues(
                 index = start + offset
                 encoded = base64.b64encode(frame_path.read_bytes()).decode("ascii")
                 user_content.append(
-                    {"type": "text", "text": f"index={index}，时间={seconds_to_time(timestamp)}"}
+                    {"type": "text", "text": (
+                        f"index={index}，采样时间={seconds_to_time(timestamp)}，"
+                        f"字幕区间={boundaries[index]:.3f}至{boundaries[index+1]:.3f}秒，"
+                        f"可用时长={boundaries[index+1]-boundaries[index]:.3f}秒，最多{limits[index]}字。"
+                    )}
                 )
                 user_content.append(
                     {
@@ -992,19 +1057,29 @@ def generate_visual_caption_cues(
                 json_output=True,
                 timeout=120,
             )
-            result = _parse_json_object(content)
-            items = result.get("items")
-            if not isinstance(items, list):
-                raise RuntimeError("AI 内容字幕结果缺少 items 数组。")
-            returned = {
-                int(item["index"])
-                for item in items
-                if isinstance(item, dict) and "index" in item and str(item["index"]).lstrip("-").isdigit()
-            }
-            expected = set(range(start, start + len(batch)))
-            if returned != expected:
-                raise RuntimeError("AI 内容字幕返回的画面索引不完整，请重试或更换视觉模型。")
-            all_items.extend(items)
+            texts = validate_caption_batch(content, set(range(start, start + len(batch))))
+            overlong = []
+            for index, text in texts.items():
+                if limits[index] < 2:
+                    texts[index] = ""
+                elif len(text) > limits[index]:
+                    overlong.append({"index": index, "limit": limits[index], "text": text})
+            if overlong:
+                progress(f"正在按配音时长精简 {len(overlong)} 条字幕…")
+                revised = api_chat_completion(config, [
+                    {"role": "system", "content": "只压缩提供的字幕，每句保留核心事实，写成完整自然的短句。"
+                     "每条 text 含标点不得超过 limit，不得添加说明。返回 JSON 对象 items，每项含原 index 和 text。"},
+                    {"role": "user", "content": json.dumps(overlong, ensure_ascii=False)},
+                ], json_output=True, timeout=120)
+                for index, text in validate_caption_batch(revised, {r["index"] for r in overlong}).items():
+                    if not text or len(text) > limits[index]:
+                        # Fall back only to a complete clause, never cut a word in half.
+                        first_clause = re.split(r"[，,。！？!?；;]", texts[index], maxsplit=1)[0].strip()
+                        if not first_clause or len(first_clause) > limits[index]:
+                            raise RuntimeError(f"第 {index+1} 段限 {limits[index]} 字，模型未能给出合适的短句，请重试。")
+                        text = first_clause
+                    texts[index] = text
+            all_items.extend({"index": i, "text": text} for i, text in texts.items())
     cues = visual_items_to_cues([timestamp for timestamp, _path in frames], duration, all_items)
     if not cues:
         raise ValueError("视觉模型没有生成可用的内容字幕，请更换模型或手动添加字幕。")
@@ -1036,17 +1111,19 @@ def render(
     natural: bool = False,
     duck: bool = False,
     backdrop: bool = False,
+    separated_music: bool = False,
 ) -> Path:
     if not video.is_file():
         raise ValueError("请选择有效的视频文件。")
-    if not subtitles:
+    if not subtitles and not (separated_music and background_music):
         raise ValueError("请至少添加一条字幕与配音。")
+    generate_voiceover = generate_voiceover and bool(subtitles)
     use_background_music = background_music is not None and background_volume > 0.002
     if use_background_music and (not background_music.is_file() or not media_has_audio(imageio_ffmpeg.get_ffmpeg_exe(), background_music)):
         raise ValueError("背景音乐文件无效，或文件中不包含可用音频。")
     ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
     video_duration = media_duration(ffmpeg, video)
-    if max(cue.end for cue in subtitles + annotations) > video_duration + 0.1:
+    if max((cue.end for cue in subtitles + annotations), default=0) > video_duration + 0.1:
         raise ValueError("字幕或注释的结束时间超过视频时长。")
     output = output.with_suffix(".mov" if output.suffix.lower()==".mov" else ".mp4")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -1073,11 +1150,11 @@ def render(
                     raise RenderCancelled("已取消视频生成。")
                 build_tts_audio(ffmpeg, video_duration, subtitles, voice_files, voice_file, sequentialize=natural)
             else:
-                progress("已关闭 AI 配音，正在保留原视频声音并处理字幕…")
+                progress("正在按混音设置处理原声与配乐…")
             report_percent(0.35)
             progress("正在烧录字幕、注释和配音…" if generate_voiceover else "正在烧录字幕和注释…")
             audio_filter = final_audio_filter(
-                mute_original_audio if generate_voiceover else False,
+                mute_original_audio if generate_voiceover or separated_music else False,
                 media_has_audio(ffmpeg, video),
                 has_background_music=use_background_music,
                 background_volume=background_volume,

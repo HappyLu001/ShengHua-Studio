@@ -6,6 +6,8 @@
     <title>声画 · AI 视频配音工作台</title>
     <meta name="referrer" content="no-referrer">
     <link rel="stylesheet" href="web/studio.css">
+    <link rel="stylesheet" href="web/chat.css">
+    <link rel="stylesheet" href="web/clone.css">
     <script src="web/lucide.min.js"></script>
     <style>
         /* 自定义极简暗色滚动条 */
@@ -79,6 +81,97 @@
             #scriptToolbar:has(#scriptStatus:not(:empty)) { height:auto; min-height:44px; flex-wrap:wrap; padding-block:5px; }
             #scriptStatus:not(:empty) { order:3; flex-basis:100%; margin:2px 0 0; }
         }
+
+
+        .engine-chip{padding:2px 6px;border-radius:6px;color:#a1a1aa;font-size:10px;background:#ffffff0d;border:1px solid #ffffff10}
+        .inspector-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+        .inspector-tools button,.inspector-key-line button,.cue-action{display:inline-flex;align-items:center;justify-content:center;gap:5px;color:#a1a1aa;transition:color .15s,background-color .15s,border-color .15s}
+        .inspector-tools button{border:1px solid #ffffff10;background:#16161cb3;border-radius:8px;padding:6px 4px;font-size:11px}
+        .inspector-tools svg,.inspector-key-line svg{width:13px;height:13px;flex:none}
+        .inspector-tools button:hover:enabled{background:#232329;color:#fafafa;border-color:#ffffff24}
+        .inspector-tools .cleanup-action:hover:enabled{color:#fda4af;border-color:#f43f5e4d}
+        .inspector-dock{margin:0 0 10px}.inspector-dock button{padding:8px 4px;border-radius:11px;color:#d4d4d8;font-size:12px;font-weight:500;background:#16161ce6}.inspector-tools button:disabled{opacity:.45}
+        .inspector-key-line{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:11px;color:#a1a1aa}
+        .inspector-key-line button{color:#85858f}.inspector-key-line button:hover{color:#fb7185}.inspector-key-line button[hidden]{display:none}
+        .cue-end{display:flex;align-items:center;flex:none;gap:2px}.cue-badge{width:64px;display:inline-flex;align-items:center;justify-content:center;gap:5px;border-radius:6px;border:1px solid #ffffff0d;background:#ffffff08;color:#a1a1aa;font-size:10px;padding:2px 0}
+        .cue-end .cue-dirty,.cue-static svg{display:none}.cue-static:before,.cue-dirty:before{content:"";width:6px;height:6px;border-radius:50%;background:#71717a}
+        .cue-end[data-state=done] .cue-static:before{background:#10b981cc}.cue-end[data-state=dirty] .cue-static{display:none}
+        .cue-end[data-state=dirty] .cue-dirty{display:inline-flex;color:#fcd34d;background:#f59e0b1a;border-color:#f59e0b40}.cue-dirty:before{background:#fbbf24}
+        .cue-divider{width:1px;height:16px;background:#ffffff12;margin:0 3px}.cue-action{width:26px;height:26px;color:#85858f;border-radius:7px}.cue-action svg{width:14px;height:14px}
+        .cue-action:hover{background:#ffffff12;color:#f4f4f5}.cue-delete:hover{background:#f43f5e1a;color:#fb7185}
+        .cue-end[data-state=dirty] .cue-retake{color:#fcd34d;background:#f59e0b1a}.cue-end[data-state=dirty] :is(.cue-retake,.cue-dirty):hover{background:#f59e0b33}
+        .cue-end[data-state=loading] .cue-static{color:#c7d2fe;background:#6366f11a;border-color:#818cf833}.cue-end[data-state=loading] .cue-static:before{display:none}
+        .cue-end[data-state=loading] .cue-static svg{display:block;width:12px;height:12px}.cue-end[data-state=loading] :is(.cue-static,.cue-retake) svg{animation:cue-spin 1s linear infinite}@keyframes cue-spin{to{transform:rotate(360deg)}}
+
+        #workspaceRail{width:62px}
+        #workspaceRail .nav-rail-btn,#workspaceRail .rail-tool{width:100%;padding:7px 0;display:flex;flex-direction:column;align-items:center;gap:4px;border-radius:10px;border:1px solid transparent;color:#a1a1aa;font-size:10px;font-weight:500;white-space:nowrap}
+        #workspaceRail button svg,.drawer-control svg,.import-plus svg{width:16px;height:16px}
+        #workspaceRail .nav-rail-btn:hover{color:#e4e4e7;background:#ffffff0c}
+        #workspaceRail .nav-rail-btn[aria-pressed=true]{background:#3b82f626;border-color:#3b82f640;color:#60a5fa}
+        #workspaceRail .rail-tool:hover{background:#6366f119;color:#a5b4fc}.rail-rule{width:24px;height:1px;background:#ffffff15;margin:4px 0}
+        #mediaDrawer{--drawer-width:224px;width:var(--drawer-width);transition:width .2s ease,border-color .2s;min-width:0}
+        @media(min-width:1280px){#mediaDrawer{--drawer-width:240px}}
+        #mediaDrawer>div{width:calc(var(--drawer-width) - 1px)}#mediaDrawer.is-collapsed{width:0;border-right-width:0}
+        main:has(>#expandMedia){position:relative}.drawer-control{display:inline-flex;align-items:center;gap:5px;border-radius:7px;padding:5px;color:#a1a1aa}.drawer-control:hover{color:white;background:#ffffff0d}
+        #expandMedia{position:absolute;top:8px;left:8px;z-index:21;background:#16161cf2;border:1px solid #ffffff18;font-size:11px;padding:5px 8px}#expandMedia[hidden]{display:none}
+        .media-import{display:flex;align-items:center;gap:10px;text-align:left;min-height:60px;padding:8px 10px;border:1px dashed #818cf854;border-radius:11px;background:#6366f10a}.media-import:hover{background:#6366f118;border-color:#818cf88a}
+        .import-plus{display:grid;place-items:center;width:31px;height:31px;border-radius:9px;background:#6366f121;color:#a5b4fc}.media-import strong,.media-import small{display:block}.media-import strong{font-size:12px}.media-import small{color:#a1a1aa;font-size:10px;margin-top:2px}
+        #mediaList [data-media-labels]>:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#mediaList [data-remove-media]{opacity:0;color:#71717a;transition:opacity .15s,color .15s}#mediaList .group:is(:hover,:focus-within) [data-remove-media]{opacity:1}#mediaList [data-remove-media]:hover{color:#fb7185}
+        @media(prefers-reduced-motion:reduce){#mediaDrawer{transition:none}}
+        #previewStage { container-type: size; min-height: 0; min-width: 0; }
+        #videoPlayerFrame {
+            --preview-ratio: calc(16 / 9);
+            width: min(100cqw, calc(100cqh * var(--preview-ratio)), 42rem);
+            aspect-ratio: var(--preview-ratio);
+            flex: none;
+        }
+        #videoPlayerFrame[data-portrait="true"] {
+            --preview-ratio: calc(9 / 16);
+            width: min(100cqw, calc(100cqh * var(--preview-ratio)));
+        }
+        #videoPlayerFrame:fullscreen { width: 100%; height: 100%; aspect-ratio: auto; }
+    </style>
+
+    <style id="studio-audit">
+        :root,html{color-scheme:dark}
+        body{box-sizing:border-box;border:1px solid rgba(255,255,255,.08)}body.window-maximized{border-width:0}
+        body select,#cloneModal select{appearance:none;border:1px solid #ffffff18;border-radius:9px;background-color:#16161c;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 9px center;padding-right:29px}
+        option{background:#16161c;color:#e4e4e7}#voiceSelect+svg{display:none}
+        .audit-field{display:block;position:relative;color:#a1a1aa;font-size:11px}.audit-field>label{display:block;margin-bottom:5px}
+        .audit-field>small,.audit-field>output{float:right;font-size:10px}.audit-field>output{color:#93c5fd}
+        .audit-path,.dialog-times,.music-card,.music-switch,.studio-dialog header,.studio-dialog footer{display:flex;align-items:center;gap:8px}
+        .audit-path input,.studio-dialog input:not([type=range],[type=checkbox]),.studio-dialog textarea,.studio-dialog select{display:block;width:100%;padding:8px 10px;margin-top:4px;background-color:#16161c;color:#e4e4e7;border:1px solid #ffffff19;border-radius:9px;font-size:12px}
+        .studio-dialog select{padding-right:30px}.audit-path input{min-width:0;margin:0;font-family:monospace;text-overflow:ellipsis}.audit-path button,.studio-dialog button,.script-empty button,#multiSelectBar button{display:inline-flex;align-items:center;justify-content:center;gap:5px;border-radius:8px;padding:6px 10px;background:#ffffff08;border:1px solid #ffffff14;color:#d4d4d8;white-space:nowrap;font-size:12px}
+        .audit-path svg,.studio-dialog svg,.script-empty button svg{width:14px;height:14px}
+        dialog.studio-dialog{padding:0;margin:auto;width:min(430px,90vw);max-height:85vh;overflow:auto;background:#101014;color:#e4e4e7;border:1px solid #ffffff20;border-radius:15px;box-shadow:0 18px 64px #000a}
+        dialog.studio-dialog[open]{animation:dialog-reveal .16s ease-out}.studio-dialog::backdrop{background:rgba(0,0,0,.68);backdrop-filter:blur(4px)}
+        @keyframes dialog-reveal{from{opacity:.2;transform:translateY(5px)}to{opacity:1;transform:none}}
+        .studio-dialog header,.studio-dialog footer{padding:12px 16px}.studio-dialog header{border-bottom:1px solid #ffffff14}.studio-dialog header>svg{color:#a5b4fc}.studio-dialog h2{flex:1;font-size:14px;font-weight:600}
+        .dialog-body{display:grid;gap:12px;padding:16px;font-size:13px}.dialog-times>*{flex:1;min-width:0}.studio-dialog textarea{resize:none}.studio-dialog textarea.dict-text{font-family:monospace}
+        .studio-dialog footer{justify-content:flex-end;border-top:1px solid #ffffff14}.studio-dialog .dialog-primary{background:linear-gradient(100deg,#2563eb,#4f46e5);color:white}.studio-dialog .dialog-danger{background:#be123c}
+        .music-card{padding:10px;background:#16161c;border:1px solid #ffffff16;border-radius:10px}.music-card strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.music-card button:disabled{opacity:.45}
+        .music-switch{justify-content:space-between;font-size:12px}.music-switch input{appearance:none;width:30px;height:17px;border-radius:20px;background:#3f3f46;position:relative}.music-switch input:checked{background:#4f46e5}.music-switch input:before{content:"";position:absolute;top:3px;left:3px;width:11px;height:11px;border-radius:50%;background:white}.music-switch input:checked:before{left:16px}
+        #timelineSection{height:150px}.timeline-tools{height:26px;flex:none;display:flex;align-items:center;justify-content:flex-end;gap:6px;padding:0 8px;border-bottom:1px solid #ffffff12}
+        #timelineRuler{padding:0}#timelineRuler span{position:absolute;top:50%;transform:translate(-50%,-50%)}#timelineRuler span:first-child{left:0;transform:translateY(-50%)}#timelineRuler span:nth-child(2){left:25%}#timelineRuler span:nth-child(3){left:50%}#timelineRuler span:nth-child(4){left:75%}#timelineRuler span:last-child{right:0;transform:translateY(-50%)}#timelineSection div:has(>#audioWaveContainer){padding-inline:0}.wave-empty#audioWaveContainer{background:transparent;border:1px dashed #ffffff20;justify-content:center}.wave-empty>*{display:none}.wave-empty:after{content:"合成 AI 配音后将在此展示声波";font-size:10px;color:#858591}
+        .script-empty,.media-empty{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:5px;color:#a1a1aa;text-align:center}.media-empty{border:1px dashed #ffffff1c;border-radius:9px;padding:15px 3px;font-size:11px}.script-empty{min-height:100%;padding:10px;font-size:13px}.script-empty>svg{width:20px;height:20px;color:#818cf8}.script-empty small,.media-empty small{font-size:11px}.script-empty button{margin:4px 2px 0;padding:4px 7px;font-size:11px}
+        .cue-extra{display:none;gap:2px;flex:none}.group:is(:hover,:focus-within,[data-active=true])>.cue-extra{display:flex}
+        #videoSubtitleOverlay.draggable-subtitle{cursor:move;touch-action:none}#videoSubtitleOverlay.draggable-subtitle:hover{outline:1px dashed #93c5fd99;outline-offset:3px}#videoSubtitleOverlay.draggable-subtitle:hover:before{content:"按住可拖动字幕位置";position:absolute;bottom:calc(100% + 4px);left:0;white-space:nowrap;color:#bfdbfe;background:#101014dd;border-radius:4px;padding:2px 5px;font:10px sans-serif}
+        .cue-number{width:23px;flex:none;color:#a1a1aa;font:11px monospace;border-radius:5px;padding:3px 0}.cue-number[aria-pressed=true]{color:#c7d2fe;background:#6366f133}
+        #multiSelectBar{display:flex;align-items:center;gap:3px}#multiSelectBar[hidden]{display:none}#multiSelectBar button{padding:3px 6px;font-size:10px}#batchDelete{color:#fda4af!important;background:#f43f5e12!important}
+        #scriptToolbar:has(#multiSelectBar:not([hidden])){height:auto;min-height:44px;flex-wrap:wrap;gap:4px;padding-top:3px;padding-bottom:3px}
+        #scriptSplitter{height:6px;flex:none;cursor:row-resize;touch-action:none;background:#101014;position:relative}#scriptSplitter:is(:hover,:active,:focus-visible):after{content:"";position:absolute;inset:2px 0;background:#818cf880}
+        #scriptSection{min-height:140px;max-height:60vh}#scriptSection[style*="--script-height"]{flex:0 0 var(--script-height)}
+        .inline-feedback>[data-feedback]{display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px;margin:3px;padding:3px 8px;border-radius:9px;background:#3b82f610;color:#bfdbfe;border:1px solid #3b82f62b}
+        .inline-feedback>[data-feedback]:before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor}.inline-feedback>.success{color:#6ee7b7;background:#10b98111;border-color:#10b98130}.inline-feedback>.warn{color:#fda4af;background:#f43f5e12;border-color:#f43f5e30}
+        @media(prefers-reduced-motion:reduce){dialog.studio-dialog[open]{animation:none}}
+    </style>
+<style>
+        #player{object-fit:contain}
+        #captionPlane{position:absolute;z-index:20;overflow:hidden;pointer-events:none}
+        #videoSubtitleOverlay{pointer-events:auto;inset:auto;gap:0;width:max-content;max-width:none;transform:translate(-50%,-100%);transition:none}
+        #liveSubtitleText,#liveSubtitleEn,#liveNote{font-family:"Microsoft YaHei UI",sans-serif;white-space:pre;letter-spacing:normal}
+        #liveSubtitleText,#liveSubtitleEn{font-size:var(--sub-em);line-height:var(--sub-line);font-weight:400;color:white;padding:0;border:0;box-shadow:none;border-radius:0;backdrop-filter:none}
+        #liveNote{position:absolute;line-height:1;font-weight:700;color:#ffffe8;pointer-events:none}
     </style>
 </head>
 <body class="bg-studio-950 text-zinc-100 font-sans antialiased h-screen w-screen overflow-hidden flex flex-col select-none">
@@ -168,24 +261,15 @@
     <div class="flex-1 flex min-h-0 overflow-hidden">
 
         <!-- 1. 最左侧极简导航栏 -->
-        <nav class="w-14 bg-studio-900 border-r border-white/[0.06] flex flex-col items-center justify-between py-3 shrink-0 z-20">
+        <nav id="workspaceRail" aria-label="工作区导航" class="bg-studio-900 border-r border-white/[0.06] flex flex-col items-center justify-between py-3 shrink-0 z-20">
             <div class="flex flex-col items-center gap-2 w-full px-2">
-                <button onclick="setNavTab(this, 'media')" class="nav-rail-btn w-full py-2 rounded-xl flex flex-col items-center gap-1 bg-blue-500/15 text-blue-400 border border-blue-500/25 transition-all">
-                    <i data-lucide="film" class="w-4 h-4"></i>
-                    <span class="text-[10px] font-medium">媒体</span>
-                </button>
-                <button onclick="setNavTab(this, 'sub')" class="nav-rail-btn w-full py-2 rounded-xl flex flex-col items-center gap-1 text-zinc-400 hover:text-zinc-200 hover:bg-white/5 border border-transparent transition-all">
-                    <i data-lucide="captions" class="w-4 h-4"></i>
-                    <span class="text-[10px] font-medium">字幕</span>
-                </button>
-                <button onclick="setNavTab(this, 'voice')" class="nav-rail-btn w-full py-2 rounded-xl flex flex-col items-center gap-1 text-zinc-400 hover:text-zinc-200 hover:bg-white/5 border border-transparent transition-all">
-                    <i data-lucide="mic-2" class="w-4 h-4"></i>
-                    <span class="text-[10px] font-medium">配音</span>
-                </button>
-                <button onclick="openExportModal()" class="nav-rail-btn w-full py-2 rounded-xl flex flex-col items-center gap-1 text-zinc-400 hover:text-zinc-200 hover:bg-white/5 border border-transparent transition-all">
-                    <i data-lucide="share" class="w-4 h-4"></i>
-                    <span class="text-[10px] font-medium">导出</span>
-                </button>
+                <button type="button" class="nav-rail-btn" data-view="media" aria-pressed="true" onclick="setNavTab(this, 'media')"><i data-lucide="film"></i><span>媒体</span></button>
+                <button type="button" class="nav-rail-btn" data-view="sub" aria-pressed="false" onclick="setNavTab(this, 'sub')"><i data-lucide="captions"></i><span>字幕</span></button>
+                <button type="button" class="nav-rail-btn" data-view="voice" aria-pressed="false" onclick="setNavTab(this, 'voice')"><i data-lucide="mic-2"></i><span>配音</span></button>
+                <button type="button" class="nav-rail-btn" data-view="export" aria-pressed="false" onclick="openExportModal()"><i data-lucide="share"></i><span>导出</span></button>
+                <span class="rail-rule" aria-hidden="true"></span>
+                <button type="button" id="chatOpen" class="rail-tool" aria-label="AI 对话助手" title="AI 对话助手" aria-haspopup="dialog" aria-controls="chatPanel"><i data-lucide="message-circle"></i><span>助手</span></button>
+                <button type="button" id="cloneVoiceBtn" class="rail-tool" aria-label="克隆音色" title="克隆音色" aria-haspopup="dialog" aria-controls="cloneModal" onclick="openCloneModal()"><i data-lucide="audio-lines"></i><span>克隆</span></button>
             </div>
 
             <div class="flex flex-col items-center gap-2 w-full px-2">
@@ -201,27 +285,17 @@
         </nav>
 
         <!-- 2. 左侧媒体素材库抽屉 -->
-        <aside class="hidden md:flex w-56 xl:w-60 bg-studio-900/60 border-r border-white/[0.06] flex-col shrink-0 overflow-hidden">
+        <aside id="mediaDrawer" class="flex bg-studio-900/60 border-r border-white/[0.06] flex-col shrink-0 overflow-hidden">
             <div class="h-11 px-3.5 border-b border-white/[0.06] flex items-center justify-between shrink-0">
                 <span class="text-xs font-semibold text-zinc-200">媒体库</span>
-                <span class="text-[10px] text-zinc-500">视频素材</span>
+                <button id="collapseMedia" class="drawer-control" aria-controls="mediaDrawer" aria-expanded="true" aria-label="收起媒体库" title="收起媒体库" onclick="setMediaCollapsed(true)"><i data-lucide="panel-left-close"></i></button>
             </div>
 
             <div class="p-3 flex flex-col gap-3 flex-1 overflow-y-auto">
-                <!-- 导入主按钮 -->
-                <button onclick="importVideos()" class="w-full py-2 px-3 rounded-xl bg-blue-600/15 hover:bg-blue-600/25 text-blue-400 border border-blue-500/30 text-xs font-medium flex items-center justify-center gap-1.5 transition-all active:scale-95">
-                    <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i>
-                    <span>导入视频素材</span>
+                <button type="button" id="dropZone" class="media-import" onclick="importVideos()">
+                    <span class="import-plus"><i data-lucide="plus"></i></span>
+                    <span><strong>导入或拖拽视频</strong><small>MP4 · MOV · MKV · AVI</small></span>
                 </button>
-
-                <!-- 拖拽导入区 -->
-                <div id="dropZone" onclick="importVideos()" class="border border-dashed border-white/10 hover:border-blue-500/40 bg-studio-950/50 hover:bg-blue-500/[0.03] rounded-xl p-4 flex flex-col items-center text-center cursor-pointer transition-all group">
-                    <div class="w-9 h-9 rounded-full bg-white/5 group-hover:bg-blue-500/15 flex items-center justify-center mb-2 transition-colors">
-                        <i data-lucide="cloud-upload" class="w-4 h-4 text-zinc-400 group-hover:text-blue-400"></i>
-                    </div>
-                    <span class="text-[11px] font-medium text-zinc-300">拖拽视频到这里</span>
-                    <span class="text-[10px] text-zinc-500 mt-1">MP4 · MOV · MKV · AVI</span>
-                </div>
 
                 <!-- 素材列表 -->
                 <div class="mt-1">
@@ -253,12 +327,13 @@
         <!-- 3. 中央核心创作区（预览 + 时间轴 + 脚本） -->
         <main class="flex-1 flex flex-col min-w-0 overflow-hidden bg-studio-950">
 
+            <button id="expandMedia" hidden class="drawer-control" aria-controls="mediaDrawer" aria-expanded="false" onclick="setMediaCollapsed(false)"><i data-lucide="panel-left-open"></i>展开媒体库</button>
             <!-- 3.1 视频监控预览区 -->
             <section class="flex-[1.1] min-h-[190px] flex flex-col border-b border-white/[0.06] relative">
                 <!-- 画面舞台 -->
-                <div class="flex-1 canvas-grid p-3 md:p-4 flex items-center justify-center overflow-hidden relative">
+                <div id="previewStage" class="flex-1 canvas-grid p-3 md:p-4 flex items-center justify-center overflow-hidden relative">
                     <!-- 支持 16:9 / 9:16 切换的模拟视频播放器 -->
-                    <div id="videoPlayerFrame" class="relative w-full max-w-2xl aspect-video bg-black rounded-xl overflow-hidden shadow-2xl border border-white/10 flex flex-col items-center justify-center transition-all duration-300">
+                    <div id="videoPlayerFrame" class="relative bg-black rounded-xl overflow-hidden shadow-2xl border border-white/10 flex flex-col items-center justify-center">
                         <!-- 模拟动态画面背景 -->
                         <div class="absolute inset-0 bg-gradient-to-tr from-slate-950 via-indigo-950/60 to-blue-950/40"></div>
                         <div class="absolute inset-0 opacity-30" style="background: radial-gradient(circle at 50% 40%, #3b82f6 0%, transparent 60%);"></div>
@@ -280,12 +355,14 @@
                         </div>
 
                         <!-- 实时同步字幕渲染层 (支持双语) -->
+                        <div id="captionPlane">
                         <div id="videoSubtitleOverlay" class="absolute bottom-3.5 inset-x-4 text-center z-20 transition-all duration-200 flex flex-col items-center gap-1">
-                            <span id="liveSubtitleText" class="inline-block px-3.5 py-1 rounded-lg bg-black/65 backdrop-blur-md text-white font-medium shadow-lg border border-white/10" style="font-size: 15px;">
+                            <span id="liveSubtitleText" class="inline-block px-3.5 py-1 rounded-lg bg-black/65 backdrop-blur-md text-white font-medium shadow-lg border border-white/10">
                                 
                             </span>
                             <span id="liveSubtitleEn" class="hidden inline-block px-2.5 py-0.5 rounded bg-black/55 backdrop-blur-md text-zinc-300 text-[11px] tracking-wide">
                             </span>
+                        </div>
                         </div>
                     </div>
                 </div>
@@ -339,19 +416,9 @@
             </section>
 
             <!-- 3.2 精简多轨时间轴 -->
-            <section class="h-32 bg-studio-900/50 border-b border-white/[0.06] flex flex-col shrink-0 relative">
-                <!-- 时间刻度尺 + 右侧磁吸/缩放工具 -->
-                <div class="h-6 border-b border-white/[0.05] flex items-center text-[10px] font-mono text-zinc-500">
-                    <div class="w-24 shrink-0 border-r border-white/[0.05] h-full flex items-center px-3 text-zinc-400 font-sans">轨道</div>
-                    <div id="timelineRuler" onclick="handleTimelineClick(event)" class="flex-1 h-full relative cursor-pointer flex items-center justify-between px-3 select-none">
-                        <span>00:00</span>
-                        <span>00:06</span>
-                        <span>00:12</span>
-                        <span>00:18</span>
-                        <span>00:24</span>
-                    </div>
+            <section id="timelineSection" class="h-32 bg-studio-900/50 border-b border-white/[0.06] flex flex-col shrink-0 relative">
                     <!-- 时间轴吸附 & 缩放微控件 -->
-                    <div class="flex items-center gap-1 px-2 border-l border-white/[0.05] h-full bg-studio-900/80 shrink-0">
+                    <div class="timeline-tools">
                         <button id="snapBtn" onclick="toggleSnap()" title="时间轴磁吸对齐：已开启" class="p-0.5 rounded text-blue-400 bg-blue-500/15 hover:bg-blue-500/25 transition-colors">
                             <i data-lucide="magnet" class="w-3 h-3"></i>
                         </button>
@@ -364,6 +431,17 @@
                             <i data-lucide="zoom-in" class="w-3 h-3"></i>
                         </button>
                     </div>
+                <!-- 时间刻度尺 + 右侧磁吸/缩放工具 -->
+                <div class="h-6 border-b border-white/[0.05] flex items-center text-[10px] font-mono text-zinc-500">
+                    <div class="w-24 shrink-0 border-r border-white/[0.05] h-full flex items-center px-3 text-zinc-400 font-sans">轨道</div>
+                    <div id="timelineRuler" onclick="handleTimelineClick(event)" class="flex-1 h-full relative cursor-pointer flex items-center justify-between px-3 select-none">
+                        <span>00:00</span>
+                        <span>00:06</span>
+                        <span>00:12</span>
+                        <span>00:18</span>
+                        <span>00:24</span>
+                    </div>
+
                 </div>
 
                 <!-- 轨道内容区（含播放头） -->
@@ -409,8 +487,9 @@
                 </div>
             </section>
 
+            <div id="scriptSplitter" role="separator" tabindex="0" aria-label="调整脚本区高度" aria-orientation="horizontal" title="拖动或使用上下方向键调整高度"></div>
             <!-- 3.3 字幕与配音脚本编辑器 -->
-            <section class="flex-1 min-h-[180px] flex flex-col bg-studio-950 overflow-hidden">
+            <section id="scriptSection" class="flex-1 min-h-[180px] flex flex-col bg-studio-950 overflow-hidden">
                 <!-- 脚本工具栏 (紧凑分组 + 下拉收纳) -->
                 <div id="scriptToolbar" class="h-11 px-4 border-b border-white/[0.06] flex items-center justify-between shrink-0 bg-studio-900/40 relative z-20">
                     <div class="flex items-center gap-2.5">
@@ -419,6 +498,7 @@
                         <span id="bilingualBadge" class="hidden px-2 py-0.5 rounded-full bg-indigo-500/15 text-[10px] text-indigo-300 border border-indigo-500/25">双语已开启</span>
                     </div>
 
+                    <div id="multiSelectBar" hidden><button id="batchDelete" onclick="deleteSelectedCues()"></button><button onclick="multiSelection.clear();renderSubtitles()">取消多选</button></div>
                     <span id="scriptStatus" role="status" aria-live="polite"></span>
                     <div class="flex items-center gap-2">
                         <!-- AI 助手下拉菜单 (收纳：生成字幕 / 润色控字数 / 一键翻译) -->
@@ -508,7 +588,7 @@
                     <div class="space-y-2">
                         <div class="flex items-center justify-between">
                             <label class="text-xs font-semibold text-zinc-300">AI 主讲音色</label>
-                            <span class="text-[10px] text-blue-400">神经拟真引擎</span>
+                            <span class="engine-chip">神经拟真引擎</span>
                         </div>
                         <div class="flex gap-2">
                             <div class="relative flex-1">
@@ -520,17 +600,14 @@
                                 </select>
                                 <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-zinc-400 absolute right-3 top-3 pointer-events-none"></i>
                             </div>
-                            <button onclick="openCloneModal()" title="克隆我的专属声音" class="px-2.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/30 text-xs font-medium flex items-center justify-center transition-all shrink-0 active:scale-95">
-                                <i data-lucide="dna" class="w-4 h-4"></i>
-                            </button>
                             <button id="previewVoiceBtn" onclick="previewVoiceSound()" class="px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium flex items-center gap-1.5 transition-all shrink-0 shadow-md shadow-blue-600/20 active:scale-95">
                                 <i data-lucide="play" class="w-3.5 h-3.5 fill-current"></i>
                                 <span>试听</span>
                             </button>
                         </div>
-                        <div class="flex items-center gap-1">
-                            <button type="button" class="text-xs text-blue-400 px-2 py-1" onclick="runAction('voices')">刷新在线音色</button>
-                            <button type="button" class="text-xs text-blue-400 px-2 py-1" onclick="runAction('strip')">移除内封字幕</button>
+                        <div class="inspector-tools">
+                            <button type="button" onclick="runAction('voices')"><i data-lucide="refresh-cw"></i>刷新在线音色</button>
+                            <button type="button" class="cleanup-action" onclick="runAction('strip')"><i data-lucide="eraser"></i>移除内封字幕</button>
                         </div>
                     </div>
 
@@ -584,7 +661,7 @@
                         <label class="flex items-center justify-between cursor-pointer gap-2">
                             <div>
                                 <span class="text-xs text-zinc-200 block">AI 人声分离 (保留原 BGM)</span>
-                                <span class="text-[10px] text-zinc-500">消除原片说话声，无损保留环境音与配乐</span>
+                                <span class="text-[10px] text-zinc-500">在本机减弱原片人声，提取背景音与配乐</span>
                             </div>
                             <input type="checkbox" id="separate" onchange="separateMusic(this)" class="sr-only peer">
                             <div class="w-9 h-5 bg-studio-700 rounded-full peer peer-checked:bg-indigo-500 relative after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-4 shrink-0"></div>
@@ -660,29 +737,28 @@
                             <input type="text" value="qwen2.5-vl-local" class="w-full bg-studio-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
                         </div>
                         <div>
-                            <label class="text-[11px] text-zinc-400 block mb-1">接口密钥 (API Key) <button id="clearVisionKey" type="button" hidden class="ml-2 text-blue-400">清除已存密钥</button></label>
+                            <div class="inspector-key-line"><label for="clearVisionKeyField">接口密钥 (API Key)</label><button id="clearVisionKey" type="button" hidden><i data-lucide="eraser"></i>清除已存密钥</button></div>
                             <div class="flex gap-1.5">
-                                <input type="password" placeholder="本地离线模式无需填写" class="flex-1 bg-studio-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
+                                <input id="clearVisionKeyField" type="password" placeholder="本地离线模式无需填写" class="flex-1 bg-studio-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
                                 <button onclick="runAction('test')" class="px-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-300 border border-white/10 transition-colors">测试</button>
                             </div>
                         </div>
                         <p class="text-[10px] text-zinc-500 leading-relaxed">自动抽取压缩关键帧，由视觉模型生成内容脚本，不依赖原视频人声。</p>
                     </div>
 
-                    <!-- 配音服务回退策略 -->
+                    <!-- 配音服务 -->
                     <div class="p-3.5 rounded-xl bg-studio-850/70 border border-white/[0.06] space-y-3">
-                        <span class="text-xs font-semibold text-zinc-200 block">TTS 配音服务路由</span>
+                        <span class="text-xs font-semibold text-zinc-200 block">TTS 配音服务</span>
                         <div>
-                            <label class="text-[11px] text-zinc-400 block mb-1">容灾回退链</label>
+                            <label class="text-[11px] text-zinc-400 block mb-1">选择配音服务</label>
                             <select class="w-full bg-studio-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
-                                <option>自动回退 (Edge → 阿里云 → OpenAI)</option>
-                                <option>仅使用 Edge Neural TTS</option>
-                                <option>阿里云智能语音交互</option>
+                                <option>Edge TTS（免费）</option>
                             </select>
                         </div>
-                        <div>
-                            <label class="text-[11px] text-zinc-400 block mb-1">云端备用密钥 <button id="clearTtsKey" type="button" hidden class="ml-2 text-blue-400">清除已存密钥</button></label>
-                            <input type="password" placeholder="可选：配置备用云端 Key" class="w-full bg-studio-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
+                        <p id="localTtsInfo" hidden class="text-xs text-zinc-400">中英双语音色 · 本机 CPU 合成</p>
+                        <div id="ttsKeyBox">
+                            <div class="inspector-key-line"><label for="clearTtsKeyField">配音服务密钥</label><button id="clearTtsKey" type="button" hidden><i data-lucide="eraser"></i>清除已存密钥</button></div>
+                            <input id="clearTtsKeyField" type="password" placeholder="输入配音服务 API Key" class="w-full bg-studio-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 focus:outline-none focus:border-blue-500">
                         </div>
                     </div>
                 </div>
@@ -690,6 +766,10 @@
 
             <!-- 右侧检查器底部固定收口操作：一键合成配音 -->
             <div class="p-3 border-t border-white/[0.06] bg-studio-900/95 shrink-0">
+                <div class="inspector-tools inspector-dock">
+                    <button type="button" onclick="editDictionary()"><i data-lucide="book-open"></i>项目发音词典</button>
+                    <button id="changedSynthBtn" type="button" disabled onclick="synthesizeChanged()"><i data-lucide="rotate-ccw"></i><span>重配改动句</span></button>
+                </div>
                 <button id="batchSynthBtn" onclick="batchSynthesizeAll()" class="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600/90 to-indigo-600/90 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-lg shadow-blue-600/15 transition-all active:scale-[0.98]">
                     <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
                     <span>一键合成配音</span>
@@ -698,33 +778,58 @@
         </aside>
     </div>
 
+    <div id="chatShade" hidden></div>
+    <dialog id="chatPanel" aria-labelledby="chatTitle">
+        <div class="chat-head">
+            <span class="chat-brand"><i data-lucide="sparkles" aria-hidden="true"></i></span>
+            <div class="chat-identity"><strong id="chatTitle">AI 创作助手</strong> <span id="chatOnline"></span>
+                <button id="chatModelLink" title="打开 AI 引擎设置"><span></span><i data-lucide="chevron-right" aria-hidden="true"></i></button></div>
+            <div class="chat-tools"><button id="chatSettings" title="模型设置" aria-label="模型设置"><i data-lucide="sliders-horizontal" aria-hidden="true"></i></button><button id="chatClear" title="清空当前对话" aria-label="清空当前对话"><i data-lucide="trash-2" aria-hidden="true"></i></button><button id="chatLayout" title="切换为居中宽屏" aria-label="切换为居中宽屏"><i data-lucide="maximize-2" aria-hidden="true"></i></button><button id="chatClose" title="关闭面板（Esc）" aria-label="关闭面板（Esc）"><i data-lucide="x" aria-hidden="true"></i></button></div>
+        </div>
+        <div id="chatScroll">
+            <div id="chatWelcome"><span class="chat-emblem"><i data-lucide="bot-message-square" aria-hidden="true"></i></span>
+                <h3>有什么我可以帮您打磨的？</h3><p>结合当前字幕，优化口播节奏、精简字数、改写开场或排查多音字。</p>
+                <div class="chat-prompts"><button data-prompt="怎么让这段教程的开场白听起来更自然、更有网感？请给出 2 个版本。"><strong><i data-lucide="wand-2" aria-hidden="true"></i>优化开场更自然</strong><small>消除“AI 播音腔”，增加口语化网感</small></button>
+<button data-prompt="请帮我把当前字幕整体精简 20% 字数，保持原意不变，方便配音控制语速。"><strong><i data-lucide="scissors" aria-hidden="true"></i>精简字幕控字数</strong><small>压缩冗余表达，避免配音语速过快</small></button>
+<button data-prompt="帮我检查当前字幕里有没有容易读错的多音字，并标出建议停顿的位置。"><strong><i data-lucide="spell-check" aria-hidden="true"></i>排查多音字与停顿</strong><small>标注易错读音与呼吸气口，提升拟真度</small></button>
+<button data-prompt="把当前字幕翻译成地道、适合 YouTube 旁白朗读的英文配音稿。"><strong><i data-lucide="languages" aria-hidden="true"></i>出海英文配音改写</strong><small>直译转意译，适配英文朗读节奏</small></button>
+</div></div>
+            <template id="chatAvatarTemplate"><span class="chat-avatar" aria-hidden="true"><i data-lucide="sparkles"></i></span></template>
+            <div id="chatLog" role="log" aria-label="对话记录"></div>
+        </div>
+        <div class="chat-compose"><div id="chatStatus" role="status"></div><div class="inline-feedback" aria-live="polite"></div><div class="chat-card">
+            <textarea id="chatInput" rows="2" maxlength="4000" aria-label="给配音助手发消息" placeholder="输入问题，例如：怎么让教程的开场更自然？"></textarea>
+            <div class="chat-controls"><button id="chatScript" aria-pressed="false" title="将当前字幕附在本次请求中，最多 6000 字"><i data-lucide="file-text" aria-hidden="true"></i><span></span></button>
+                <small title="Shift+Enter 换行">Enter 发送</small><button id="chatSend">发送 <i data-lucide="arrow-up" aria-hidden="true"></i></button></div>
+        </div></div>
+    </dialog>
+
     <!-- ==================== 克隆我的声音模态框 ==================== -->
-    <div id="cloneModal" class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
-        <div class="bg-studio-900 border border-white/10 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
-            <div class="px-5 py-4 border-b border-white/[0.06] flex items-center justify-between">
-                <div class="flex items-center gap-2">
-                    <i data-lucide="dna" class="w-4 h-4 text-indigo-400"></i>
-                    <h3 class="text-sm font-semibold text-white">克隆我的专属声音</h3>
-                </div>
-                <button onclick="closeCloneModal()" class="text-zinc-400 hover:text-white p-1 rounded-lg hover:bg-white/5">
-                    <i data-lucide="x" class="w-4 h-4"></i>
-                </button>
+    <div id="cloneModal" role="dialog" aria-modal="true" aria-labelledby="cloneModalTitle" class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="vc-shell">
+            <div class="vc-head"><span class="vc-icon"><i data-lucide="mic"></i></span>
+                <div><div class="vc-line"><h2 id="cloneModalTitle">克隆专属音色</h2><span id="cloneBadge"></span></div><p id="cloneHint"></p></div>
+                <button class="vc-end" aria-label="关闭克隆音色" onclick="closeCloneModal()"><i data-lucide="x"></i></button></div>
+            <div class="vc-body">
+                <div class="vc-grid"><label>音色名称<input id="cloneVoiceName" value="我的专属解说音"></label>
+                    <label>克隆引擎<select id="cloneMethod" onchange="updateCloneForm()"><option value="local">本地免费克隆 · ZipVoice</option><option value="cloud">阿里云克隆 · API</option></select></label></div>
+                <div class="vc-line"><strong>步骤 1 · 采集参考人声</strong><div class="vc-tabs vc-end">
+                    <button id="micTab" aria-pressed="true"><i data-lucide="mic"></i>麦克风录音</button>
+                    <button id="fileTab" aria-pressed="false"><i data-lucide="upload"></i>上传音频文件</button></div></div>
+                <div id="micPane"><div class="vc-line"><select id="cloneMic" aria-label="麦克风输入设备"><option value="">系统默认麦克风</option></select><output id="micClock">00:00.0</output></div>
+                    <div class="vc-line vc-recordline"><button id="cloneRecord">开始录制参考音</button><div id="micWave"><span>朗读下方示范台词，建议 5~15 秒</span><canvas width="240" height="28" hidden></canvas></div></div>
+                    <div class="vc-prompt"><div><b>推荐照读</b> <span id="cloneExample">欢迎使用声画，今天我来介绍怎样制作一段清晰自然的视频旁白。</span></div><button id="nextExample">换一句</button></div></div>
+                <button id="cloneDrop" hidden><i data-lucide="file-audio"></i><strong>点击选择或拖拽参考人声音频到这里</strong><small>WAV · MP3 · M4A，建议使用无背景音乐的干声</small></button>
+                <div id="sampleCard" class="vc-line" hidden><button id="samplePlay" aria-label="播放参考音频"><i data-lucide="play"></i></button>
+                    <div class="vc-sample-info"><div class="vc-line"><strong id="sampleCaption"></strong><small id="sampleGrade"></small></div><small><span id="sampleDuration"></span> · 已选作参考人声</small></div>
+                    <canvas id="sampleWave" width="110" height="26" aria-hidden="true"></canvas><button id="sampleRemove" title="移除参考音频" aria-label="移除参考音频"><i data-lucide="trash-2"></i></button></div>
+                <div id="cloneTextBox"><div class="vc-line"><label for="cloneTranscript">步骤 2 · 录音原文（需与录音逐字一致）</label><button class="vc-end" id="useCloneExample"><i data-lucide="clipboard-paste"></i>填入示范稿</button></div>
+                    <textarea id="cloneTranscript" maxlength="1000" rows="3" aria-describedby="cloneTextError" placeholder="输入录音中实际说出的话，或点「填入示范稿」。"></textarea>
+                    <p id="cloneTextError" role="alert" hidden>请填写录音中实际说出的原文。</p></div>
+                <div id="cloneFeedback" class="inline-feedback" aria-live="polite"></div><p id="cloneProgress" role="status"></p>
             </div>
-            <div class="p-5 space-y-4">
-                <div>
-                    <label class="text-[11px] text-zinc-400 block mb-1.5">自定义音色名称</label>
-                    <input id="cloneVoiceName" type="text" value="我的专属解说音" class="w-full bg-studio-850 border border-white/10 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500">
-                </div>
-                <div onclick="selectSample()" class="border border-dashed border-indigo-500/40 bg-indigo-500/5 hover:bg-indigo-500/10 rounded-xl p-5 flex flex-col items-center text-center cursor-pointer transition-all">
-                    <i data-lucide="mic" class="w-6 h-6 text-indigo-400 mb-2"></i>
-                    <span class="text-xs font-medium text-zinc-200">上传 10~30 秒清晰人声干音</span>
-                    <span class="text-[10px] text-zinc-500 mt-1">支持 WAV · MP3 · M4A（无背景噪音效果最佳）</span>
-                </div>
-            </div>
-            <div class="px-5 py-3.5 bg-studio-950/60 border-t border-white/[0.06] flex justify-end gap-2">
-                <button onclick="closeCloneModal()" class="px-4 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-white hover:bg-white/5 transition-colors">取消</button>
-                <button onclick="startVoiceClone()" class="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-lg shadow-indigo-600/20 transition-all">立即提取并加入音色库</button>
-            </div>
+            <div class="vc-foot"><small><i data-lucide="shield-check"></i><span id="cloneFootHint"></span></small>
+                <button class="vc-end" onclick="closeCloneModal()">取消</button><button id="startCloneBtn" onclick="startVoiceClone()"><i data-lucide="sparkles"></i><span>创建克隆音色</span></button></div>
         </div>
     </div>
 
@@ -758,6 +863,7 @@
                         </select>
                     </div>
                 </div>
+                <div class="audit-field"><label for="exportPath">导出保存目录</label><div class="audit-path"><input id="exportPath" readonly value="跟随源视频目录"><button id="browseExport"><i data-lucide="folder-open"></i>浏览</button></div></div>
                 <div id="exportProgressWrap" class="hidden space-y-1.5">
                     <div class="flex justify-between text-[11px]">
                         <span class="text-blue-400">正在混合 AI 音轨并渲染硬字幕...</span>
@@ -854,6 +960,7 @@
 
         // 渲染脚本列表与时间轴字幕块
         function renderSubtitles() {
+            window.refreshChatContext?.();
             const listEl = document.getElementById('subtitleList');
             const trackEl = document.getElementById('timelineSubtitleTrack');
             const badge = document.getElementById('subtitleCountBadge');
@@ -863,6 +970,13 @@
             trackEl.innerHTML = '';
             badge.textContent = `${subtitles.length} 条`;
 
+            const validIds=new Set(subtitles.map(s=>s.id));
+            for(const id of multiSelection)if(!validIds.has(id))multiSelection.delete(id);
+            $("multiSelectBar").hidden=!multiSelection.size;
+            $("batchDelete").textContent="删除选中的 "+multiSelection.size+" 条";
+            if(!subtitles.length){
+                listEl.innerHTML='<div class="script-empty"><i data-lucide="captions"></i><strong>暂无配音脚本</strong><small>可根据视频画面生成字幕，也可导入已有脚本。</small><div><button onclick="aiGenerateSubtitles()"><i data-lucide="sparkles"></i>AI 生成内容字幕</button><button onclick="importSubs()">导入 SRT</button><button onclick="addSubtitleRow()">手动添加</button></div></div>';
+            }
             subtitles.forEach((sub, idx) => {
                 const isActive = sub.id === activeSubId || multiSelection.has(sub.id);
                 const role = ROLE_PRESETS[sub.roleIdx || 0];
@@ -874,16 +988,15 @@
                         ? 'bg-blue-500/10 border-blue-500/40 shadow-sm'
                         : 'bg-studio-900/60 border-white/[0.05] hover:border-white/15 hover:bg-studio-850/80'
                 }`;
+                row.dataset.active=String(isActive);
                 row.onclick = (event) => {
-                    if(event.ctrlKey || event.metaKey){if(multiSelection.has(sub.id))multiSelection.delete(sub.id);else multiSelection.add(sub.id);renderSubtitles();return}
+                    if(event.ctrlKey || event.metaKey){toggleCueSelection(sub.id);return}
                     activeSubId = sub.id;
                     seekTime(sub.start);
                 };
 
                 row.innerHTML = `
-                    <div class="w-5 text-center font-mono text-[11px] mt-1 sm:mt-0 ${isActive ? 'text-blue-400 font-semibold' : 'text-zinc-500'}">
-                        ${String(idx + 1).padStart(2, '0')}
-                    </div>
+                    <button type="button" class="cue-number" aria-label="多选第 ${idx+1} 条字幕" aria-pressed="${multiSelection.has(sub.id)}" title="点击行号切换多选" onclick="event.stopPropagation();toggleCueSelection(${sub.id})">${multiSelection.has(sub.id)?'✓':String(idx+1).padStart(2,'0')}</button>
                     <div class="hidden xl:flex items-center gap-1 shrink-0 font-mono text-[10px]">
                         <span class="px-1.5 py-0.5 rounded bg-studio-950/80 text-zinc-300 border border-white/[0.06]">${formatShortTime(sub.start)}</span>
                         <span class="text-zinc-600">→</span>
@@ -900,26 +1013,28 @@
                             class="w-full bg-transparent text-xs text-zinc-100 focus:outline-none focus:bg-studio-950/70 focus:px-2 py-0.5 rounded-md transition-all"
                             placeholder="输入配音字幕内容..."
                         />
-                        ${isBilingual && sub.en ? `<div class="text-[10px] text-zinc-400 truncate px-0.5">${escapeHtml(sub.en)}</div>` : ''}
+                        ${isBilingual && sub.en ? `<div class="cue-translation text-[10px] text-zinc-400 truncate px-0.5">${escapeHtml(sub.en)}</div>` : ''}
+                    </div>
+                    <div class="cue-extra">
+                        <button onclick="event.stopPropagation(); insertPause(${sub.id})" title="在句中插入 0.5s 停顿" class="px-1.5 py-1 rounded-md text-[10px] text-zinc-400 hover:text-amber-300 hover:bg-amber-500/10 transition-all flex items-center gap-0.5">
+                            <i data-lucide="timer" class="w-3 h-3"></i>
+                            <span class="hidden lg:inline">停顿</span>
+                        </button>
+                        <button onclick="event.stopPropagation(); insertPronunciation(${sub.id})" title="标注多音字纠音" class="px-1.5 py-1 rounded-md text-[10px] text-zinc-400 hover:text-emerald-300 hover:bg-emerald-500/10 transition-all flex items-center gap-0.5">
+                            <i data-lucide="spell-check" class="w-3 h-3"></i>
+                            <span class="hidden lg:inline">纠音</span>
+                        </button>
                     </div>
                     <span class="hidden sm:inline-block text-[10px] font-mono text-zinc-500 w-9 text-right shrink-0" id="charCount-${sub.id}">
                         ${sub.text.length}字
                     </span>
-                    <div class="flex items-center gap-0.5 shrink-0">
-                        <button onclick="event.stopPropagation(); insertPause(${sub.id})" title="在句中插入 0.5s 停顿" class="opacity-0 group-hover:opacity-100 ${isActive ? 'opacity-100' : ''} px-1.5 py-1 rounded-md text-[10px] text-zinc-400 hover:text-amber-300 hover:bg-amber-500/10 transition-all flex items-center gap-0.5">
-                            <i data-lucide="timer" class="w-3 h-3"></i>
-                            <span class="hidden lg:inline">停顿</span>
-                        </button>
-                        <button onclick="event.stopPropagation(); insertPronunciation(${sub.id})" title="标注多音字纠音" class="opacity-0 group-hover:opacity-100 ${isActive ? 'opacity-100' : ''} px-1.5 py-1 rounded-md text-[10px] text-zinc-400 hover:text-emerald-300 hover:bg-emerald-500/10 transition-all flex items-center gap-0.5">
-                            <i data-lucide="spell-check" class="w-3 h-3"></i>
-                            <span class="hidden lg:inline">纠音</span>
-                        </button>
-                        <button onclick="event.stopPropagation(); previewVoiceSound(${sub.id})" title="试听本句配音" class="p-1.5 rounded-lg text-zinc-400 hover:text-blue-400 hover:bg-blue-500/10 transition-colors">
-                            <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
-                        </button>
-                        <button onclick="event.stopPropagation(); deleteSubtitle(${sub.id})" title="删除片段" class="p-1.5 rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors">
-                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-                        </button>
+                    <div class="cue-end" data-take-id="${sub.id}" data-state="unknown">
+                        <span class="cue-badge cue-static"><i data-lucide="loader-2"></i><span class="cue-label">待检查</span></span>
+                        <button class="cue-badge cue-dirty" onclick="event.stopPropagation();retakeCue(${sub.id})" title="重新合成该句配音">待重配</button>
+                        <span class="cue-divider" aria-hidden="true"></span>
+                        <button class="cue-action cue-retake" aria-label="重配本句并试听" title="重配本句并试听" onclick="event.stopPropagation();retakeCue(${sub.id})"><i data-lucide="rotate-ccw"></i></button>
+                        <button class="cue-action" aria-label="试听本句" title="试听本句配音" onclick="event.stopPropagation();previewVoiceSound(${sub.id})"><i data-lucide="volume-2"></i></button>
+                        <button class="cue-action cue-delete" aria-label="删除片段" title="删除片段" onclick="event.stopPropagation();deleteSubtitle(${sub.id})"><i data-lucide="trash-2"></i></button>
                     </div>
                 `;
                 row.ondblclick = () => editCue(sub.id);
@@ -928,15 +1043,16 @@
 
                 // 2. 渲染时间轴字幕条块
                 const leftPct = ((sub.start-viewStart()) / viewSpan()) * 100;
-                const widthPct = Math.max(3, ((sub.end - sub.start) / viewSpan()) * 100);
+                const widthPct = ((sub.end - sub.start) / viewSpan()) * 100;
                 const block = document.createElement('div');
                 block.className = `absolute top-1.5 bottom-1.5 rounded-md px-2 flex items-center overflow-hidden border text-[10px] truncate transition-all cursor-pointer ${
                     isActive
                         ? 'bg-indigo-500/35 border-indigo-400 text-white z-10'
                         : 'bg-zinc-800/90 border-white/10 text-zinc-300 hover:border-indigo-400/50'
                 }`;
-                block.style.left = `calc(${leftPct}% + 4px)`;
-                block.style.width = `calc(${widthPct}% - 6px)`;
+                block.style.left = `${leftPct}%`;
+                block.style.width = `${widthPct}%`;
+                block.id = "timeline-cue-"+sub.id;
                 block.textContent = sub.text;
                 block.onclick = (e) => {
                     e.stopPropagation();
@@ -946,6 +1062,7 @@
                 trackEl.appendChild(block);
             });
 
+            paintCuePlan();scheduleCuePlan();
             updateLiveSubtitle();
             lucide.createIcons();
         }
@@ -954,8 +1071,13 @@
         function updateSubText(id, val) {
             const target = subtitles.find(s => s.id === id);
             if (target) {
-                target.text = val; target.en=""; target.spoken=""; changed();
+                target.text = val; target.en=""; target.spoken=""; changed();window.refreshChatContext?.();
+                const block=document.getElementById("timeline-cue-"+id);
+                if(block)block.textContent=val;
                 const counter = document.getElementById(`charCount-${id}`);
+                counter?.parentElement.querySelector(".cue-translation")?.remove();
+                isBilingual=subtitles.some(s=>s.en);
+                $("bilingualBadge").classList.toggle("hidden",!isBilingual);
                 if (counter) counter.textContent = `${val.length}字`;
                 updateLiveSubtitle();
             }
@@ -1039,14 +1161,11 @@
             isPortrait = !isPortrait;
             const frame = document.getElementById('videoPlayerFrame');
             const label = document.getElementById('aspectLabel');
+            frame.dataset.portrait = String(isPortrait);
             if (isPortrait) {
-                frame.classList.remove('w-full', 'max-w-2xl', 'aspect-video');
-                frame.classList.add('h-full', 'aspect-[9/16]');
                 label.textContent = '9:16';
                 showToast('已切换至竖屏 9:16 短视频画幅预览', 'info');
             } else {
-                frame.classList.remove('h-full', 'aspect-[9/16]');
-                frame.classList.add('w-full', 'max-w-2xl', 'aspect-video');
                 label.textContent = '16:9';
                 showToast('已切换至横屏 16:9 标准画幅预览', 'info');
             }
@@ -1088,7 +1207,7 @@
             const playhead = document.getElementById('playhead');
             if (!ruler || !playhead) return;
             const trackWidth = ruler.clientWidth;
-            const offset = 96 + ((currentTime-viewStart()) / viewSpan()) * trackWidth;
+            const offset = ruler.getBoundingClientRect().left-playhead.offsetParent.getBoundingClientRect().left + ((currentTime-viewStart()) / viewSpan()) * trackWidth;
             playhead.style.left = `${offset}px`;
         }
 
@@ -1125,11 +1244,25 @@
         }
 
         // 左侧极简导航联动
-        function setNavTab(btn, type) {
-            document.querySelectorAll('.nav-rail-btn').forEach(b => {
-                b.className = 'nav-rail-btn w-full py-2 rounded-xl flex flex-col items-center gap-1 text-zinc-400 hover:text-zinc-200 hover:bg-white/5 border border-transparent transition-all';
+        function setMediaCollapsed(collapsed) {
+            const drawer = document.getElementById('mediaDrawer');
+            drawer.classList.toggle('is-collapsed', collapsed);
+            drawer.inert = collapsed;
+            const expand = document.getElementById('expandMedia');
+            const collapse = document.getElementById('collapseMedia');
+            expand.hidden = !collapsed;
+            collapse.setAttribute('aria-expanded', String(!collapsed));
+            (collapsed ? expand : collapse).focus({preventScroll:true});
+        }
+
+        function markRailView(view) {
+            document.querySelectorAll('#workspaceRail [data-view]').forEach(button => {
+                button.setAttribute('aria-pressed', String(button.dataset.view === view));
             });
-            btn.className = 'nav-rail-btn w-full py-2 rounded-xl flex flex-col items-center gap-1 bg-blue-500/15 text-blue-400 border border-blue-500/25 transition-all';
+        }
+        function setNavTab(btn, type) {
+            markRailView(btn.dataset.view);
+            if (type === 'media' && document.getElementById('mediaDrawer').inert) setMediaCollapsed(false);
             if (type === 'sub') switchInspectorTab('subtitle');
             if (type === 'voice') switchInspectorTab('voice');
         }
@@ -1157,7 +1290,9 @@
         }
 
         function setAlignMode(btn) {
-            natural = btn === document.querySelectorAll(".align-btn")[1];
+            const next = btn === document.querySelectorAll(".align-btn")[1];
+            if(natural!==next && activeMedia)changed();
+            natural=next;
             document.querySelectorAll('.align-btn').forEach(b => {
                 b.className = 'align-btn py-1.5 rounded-md text-[11px] font-medium text-zinc-400 hover:text-zinc-200 border border-transparent transition-all';
             });
@@ -1166,8 +1301,7 @@
 
         function updateSubtitleFontSize(val) {
             document.getElementById('subSizeVal').textContent = `${val} px`;
-            const scaled = Math.max(12, Math.round(val * 0.36));
-            document.getElementById('liveSubtitleText').style.fontSize = `${scaled}px`;
+            subtitlePlacement();
         }
 
 
@@ -1180,19 +1314,24 @@
         function openCloneModal() {
             const modal = document.getElementById('cloneModal');
             modal.classList.remove('hidden');
-            modal.classList.add('flex');
+            modal.classList.add('flex');updateCloneForm();loadMicrophones();
         }
 
         function closeCloneModal() {
             const modal = document.getElementById('cloneModal');
             modal.classList.add('hidden');
-            modal.classList.remove('flex');
+            modal.classList.remove('flex');cancelCloneRecording();stopSamplePlayback();
         }
 
 
         // 导出视频模态框控制
+        let viewBeforeExport = 'media';
         function openExportModal() {
+            const selected = document.querySelector('#workspaceRail [aria-pressed="true"]');
+            if (selected && selected.dataset.view !== 'export') viewBeforeExport = selected.dataset.view;
+            markRailView('export');
             const modal = document.getElementById('exportModal');
+            document.getElementById('exportPath').value=outputDir||"跟随源视频目录";
             document.getElementById('exportProgressWrap').classList.add('hidden');
             document.getElementById('exportBar').style.width = '0%';
             document.getElementById('startExportBtn').disabled = false;
@@ -1201,6 +1340,7 @@
         }
 
         function closeExportModal() {
+            markRailView(viewBeforeExport);
             const modal = document.getElementById('exportModal');
             modal.classList.add('hidden');
             modal.classList.remove('flex');
@@ -1225,6 +1365,7 @@
 
         // 快捷键支持（空格播放/暂停、Ctrl+Z 撤销、Ctrl+Y 重做）
         document.addEventListener('keydown', (e) => {
+            if(document.querySelector('dialog.studio-dialog[open]') || e.target.closest('#scriptSplitter'))return;
             if (e.code === 'Space' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') {
                 e.preventDefault();
                 togglePlay();
@@ -1254,5 +1395,7 @@
         };
     </script>
 <script src="web/studio.js"></script>
+<script src="web/chat.js"></script>
+
 </body>
 </html>

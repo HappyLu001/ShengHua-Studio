@@ -52,7 +52,6 @@ from app import (
     QWEN_TTS_VOICES,
     RenderCancelled,
     TTSProviderConfig,
-    TTS_PROVIDER_AUTO,
     TTS_PROVIDER_DEFAULTS,
     TTS_PROVIDER_EDGE,
     TTS_PROVIDER_OPENAI,
@@ -766,10 +765,10 @@ class App(TkinterDnD.Tk):
         self.project_name = tk.StringVar(value="未命名项目")
         self.project_status = tk.StringVar(value="编辑中")
         self.project_file: Path | None = None
-        self.tts_provider = tk.StringVar(value=TTS_PROVIDER_AUTO)
+        self.tts_provider = tk.StringVar(value=TTS_PROVIDER_EDGE)
         self.tts_api_key = tk.StringVar(value="")
         self._tts_keys_by_provider: dict[str, str] = {}
-        self._active_tts_provider = TTS_PROVIDER_AUTO
+        self._active_tts_provider = TTS_PROVIDER_EDGE
         self._tts_voice_by_provider: dict[str, str] = {
             TTS_PROVIDER_EDGE: MALE_VOICE,
             TTS_PROVIDER_QWEN: "Ethan",
@@ -1278,7 +1277,7 @@ class App(TkinterDnD.Tk):
         self.output_filename.set("")
         self.output_path.set("")
         self.voice_id.set(MALE_VOICE)
-        self.tts_provider.set(TTS_PROVIDER_AUTO)
+        self.tts_provider.set(TTS_PROVIDER_EDGE)
         self._on_tts_provider_changed(force=True)
         for key,default in dict(resolution="原始",container="MP4",natural=False,duck=False,snap=True,zoom=1,backdrop=True).items():
             getattr(self,key).set(default)
@@ -1414,12 +1413,12 @@ class App(TkinterDnD.Tk):
             self.visual_caption_generation+=1
             self.voice_id.set(str(data.get("voice_id", MALE_VOICE)))
             tts = data.get("tts", {}) if isinstance(data.get("tts", {}), dict) else {}
-            tts_provider = str(tts.get("provider", TTS_PROVIDER_AUTO))
-            self.tts_provider.set(tts_provider if tts_provider in TTS_PROVIDER_DEFAULTS else TTS_PROVIDER_AUTO)
+            tts_provider = str(tts.get("provider", TTS_PROVIDER_EDGE))
+            self.tts_provider.set(tts_provider if tts_provider in TTS_PROVIDER_DEFAULTS else TTS_PROVIDER_EDGE)
             self._on_tts_provider_changed(force=True)
             saved_voice = str(tts.get("voice", data.get("voice_id", self.voice_id.get())))
             self.voice_id.set(saved_voice)
-            effective_provider = TTS_PROVIDER_EDGE if self.tts_provider.get() == TTS_PROVIDER_AUTO else self.tts_provider.get()
+            effective_provider = self.tts_provider.get()
             self._tts_voice_by_provider[effective_provider] = saved_voice
             self._on_tts_provider_changed(force=True)
             self.tts_rate.set(str(tts.get("rate", "+10%")))
@@ -1555,23 +1554,6 @@ class App(TkinterDnD.Tk):
         selected = self.tts_provider.get()
         if selected in {TTS_PROVIDER_QWEN, TTS_PROVIDER_OPENAI}:
             self._tts_keys_by_provider[selected] = self.tts_api_key.get().strip()
-        if selected == TTS_PROVIDER_AUTO:
-            configs = [TTSProviderConfig(TTS_PROVIDER_EDGE, self.voice_id.get() or MALE_VOICE, model="edge-tts")]
-            for provider in (TTS_PROVIDER_QWEN, TTS_PROVIDER_OPENAI):
-                key = self._tts_key_for(provider)
-                if not key:
-                    continue
-                defaults = TTS_PROVIDER_DEFAULTS[provider]
-                configs.append(
-                    TTSProviderConfig(
-                        provider,
-                        self._tts_voice_by_provider.get(provider, "Ethan" if provider == TTS_PROVIDER_QWEN else "cedar"),
-                        key,
-                        defaults["base_url"],
-                        defaults["model"],
-                    )
-                )
-            return configs
         defaults = TTS_PROVIDER_DEFAULTS[selected]
         return [
             TTSProviderConfig(
@@ -1587,14 +1569,14 @@ class App(TkinterDnD.Tk):
         previous = self._active_tts_provider
         if previous in {TTS_PROVIDER_QWEN, TTS_PROVIDER_OPENAI}:
             self._tts_keys_by_provider[previous] = self.tts_api_key.get().strip()
-        previous_voice_provider = TTS_PROVIDER_EDGE if previous == TTS_PROVIDER_AUTO else previous
+        previous_voice_provider = previous
         if self.voice_id.get().strip():
             self._tts_voice_by_provider[previous_voice_provider] = self.voice_id.get().strip()
         provider = self.tts_provider.get()
         if provider not in TTS_PROVIDER_DEFAULTS:
-            provider = TTS_PROVIDER_AUTO
+            provider = TTS_PROVIDER_EDGE
             self.tts_provider.set(provider)
-        effective = TTS_PROVIDER_EDGE if provider == TTS_PROVIDER_AUTO else provider
+        effective = provider
         if effective == TTS_PROVIDER_QWEN:
             choices = {**QWEN_TTS_VOICES, **{v["name"]:k for k,v in self.clones.items()}}
             default_voice = "Ethan"
@@ -1736,7 +1718,7 @@ class App(TkinterDnD.Tk):
             variable.trace_add("write",lambda *_, w=slider, v=variable, u=unit: w.set(int(v.get().removesuffix(u))))
         tk.Label(
             box,
-            text="自动模式在 Edge 失败时使用已有的阿里云或 OpenAI 密钥回退。",
+            text="默认使用 Edge TTS，也可以手动选择其他配音服务。",
             fg=COLORS["text_dim"],
             bg=COLORS["bg_card"],
             justify="left",
@@ -2223,7 +2205,7 @@ class App(TkinterDnD.Tk):
         voice_id = self.voice_choices.get(self.voice_display.get())
         if voice_id:
             self.voice_id.set(voice_id)
-            effective = TTS_PROVIDER_EDGE if self.tts_provider.get() == TTS_PROVIDER_AUTO else self.tts_provider.get()
+            effective = self.tts_provider.get()
             self._tts_voice_by_provider[effective] = voice_id
             self._mark_project_dirty()
             self._preview_selected_voice()
@@ -2494,7 +2476,7 @@ class App(TkinterDnD.Tk):
                 raise ValueError("结束时间必须晚于开始时间。")
             selected = self.table.selection()
             translation = self.cues[int(selected[0])].translation if selected and self.cues[int(selected[0])].text == text else ""
-            new_cue = Cue(start, end, text, translation, self.spoken_var.get().strip(), self.role_var.get(), "" if self.cue_voice.get()=="跟随全局" else self.cue_voice.get(), (TTS_PROVIDER_EDGE if self.tts_provider.get()==TTS_PROVIDER_AUTO else self.tts_provider.get()))
+            new_cue = Cue(start, end, text, translation, self.spoken_var.get().strip(), self.role_var.get(), "" if self.cue_voice.get()=="跟随全局" else self.cue_voice.get(), self.tts_provider.get())
             if selected:
                 index = int(selected[0])
                 self.cues[index] = new_cue
@@ -2648,7 +2630,7 @@ class App(TkinterDnD.Tk):
             return
         self.recognize_button.configure(state="disabled", text="正在分析…")
         self.status.set("正在抽取视频关键画面，随后由视觉模型生成内容字幕…")
-        threading.Thread(target=self._visual_caption_worker, args=(video, generation, config), daemon=True).start()
+        threading.Thread(target=self._visual_caption_worker, args=(video, generation, config, self.tts_rate.get()), daemon=True).start()
 
     def _start_manual_visual_caption(self) -> None:
         value = self.video_path.get().strip()
@@ -2666,12 +2648,13 @@ class App(TkinterDnD.Tk):
             return
         self._start_auto_visual_caption(Path(value))
 
-    def _visual_caption_worker(self, video: Path, generation: int, config: AIProviderConfig) -> None:
+    def _visual_caption_worker(self, video: Path, generation: int, config: AIProviderConfig, rate: str) -> None:
         try:
             cues = generate_visual_caption_cues(
                 video,
                 config,
                 lambda message: self.jobs.put(("visual_caption_progress", (generation, message))),
+                rate=rate,
             )
         except Exception as error:
             self.jobs.put(("visual_caption_error", (generation, str(error))))
@@ -2858,7 +2841,7 @@ class App(TkinterDnD.Tk):
                     self.render_percent_text.set(f"生成进度 {percent}%")
                 elif kind == "voices":
                     self.edge_voice_choices = value if isinstance(value, dict) else {}
-                    effective = TTS_PROVIDER_EDGE if self.tts_provider.get() == TTS_PROVIDER_AUTO else self.tts_provider.get()
+                    effective = self.tts_provider.get()
                     if effective == TTS_PROVIDER_EDGE:
                         self._on_tts_provider_changed(force=True)
                     self.status.set(f"已加载 {len(self.edge_voice_choices)} 个 Edge 在线音色。")

@@ -99,13 +99,91 @@ class WebStudioTests(unittest.TestCase):
         self.assertTrue(app.media_has_audio(FF,target))
         self.assertAlmostEqual(app.media_duration(FF,target),2,delta=.1)
 
+    def test_local_retake_plan_dictionary_and_export(self):
+        source=self.root/"silent.mp4"
+        app.run([FF,"-f","lavfi","-i","color=s=160x90:r=10","-t","3",str(source)])
+        import offline_voice
+        calls=[]
+        real_synthesize=offline_voice.synthesize
+        def counted(text, path):
+            calls.append(text)
+            real_synthesize(text, path)
+        synth=patch.object(offline_voice,"synthesize",side_effect=counted)
+        synth.start()
+        self.addCleanup(synth.stop)
+        rows=[dict(start=i,end=i+1,text=t) for i,t in enumerate(["打开UI","API设置","UI测试"])]
+        rows[2]["spoken"]="指定读法"
+        data=dict(mediaId=self.api._video(source)["id"],rows=rows,
+                  tts=dict(provider=app.TTS_PROVIDER_LOCAL,voice="melo-zh-en",rate="+0%",volume="+0%",pitch="+0Hz"),
+                  studio=dict(pronunciations={"UI":"优艾","API":"接口","API设置":"接口设置"},resolution="原始",container="MP4",natural=False,duck=False,backdrop=True),
+                  subtitles=dict(size=42,annotation_size=30,burn=True),
+                  audio=dict(generate_voiceover=True,mute_original=True,background_volume=0))
+        output=self.root/"result.mp4"
+        with patch.object(app,"tts_cache_root",return_value=self.root/"cache"),patch.object(self.api,"_dialog",return_value=[output]):
+            self.assertEqual(self.api.cue_plan(data),[False]*3)
+            self.run_job("track",data)
+            self.assertEqual(calls,["打开优艾","接口设置","指定读法"])
+            self.assertEqual(self.api.cue_plan(data),[True]*3)
+            data["studio"]["pronunciations"]["UI"]="界面"
+            self.assertEqual(self.api.cue_plan(data),[False,True,True])
+            self.run_job("track",data)
+            self.assertEqual(len(calls),4)
+            self.run_job("retake",{**data,"rows":rows[1:2]})
+            self.assertEqual(len(calls),5)
+            self.run_job("export",data)
+            self.assertEqual(len(calls),5)
+            self.assertTrue(app.media_has_audio(FF,output))
+            self.assertEqual(self.api._spoken_cues(rows,data["studio"])[0].caption,"打开UI")
+            old_project={**data,"studio":{}}
+            self.assertEqual(self.api._spoken_cues(rows,old_project["studio"])[0].spoken,"")
+            data["tts"]["pitch"]="+8Hz"
+            self.assertEqual(self.api.cue_plan(data),[False]*3)
+
+    def test_cloud_clone_keeps_aliyun_enrollment(self):
+        import io
+        wav=self.root/"reference.wav"
+        app.run([FF,"-f","lavfi","-i","sine=frequency=300:duration=2.2",str(wav)])
+        sample=self.api._asset(wav,"sample")
+        self.api._voices=self.root/"cloud-voices.json"
+        with patch.object(self.api,"_key",return_value="test-only"),patch("urllib.request.urlopen",return_value=io.BytesIO(b'{"output":{"voice_id":"test-voice"}}')) as remote:
+            result=self.run_job("clone",dict(sampleId=sample["id"],mode="cloud",name="cloud",ai={"provider":"Qwen API","base_url":"https://dashscope.aliyuncs.com"}))
+        self.assertEqual(result["provider"],app.TTS_PROVIDER_QWEN)
+        self.assertEqual(json.loads(remote.call_args.args[0].data)["model"],"voice-enrollment")
+
+    def test_local_clone_roundtrip(self):
+        import local_clone
+        import offline_voice
+        if not local_clone.installed():
+            self.skipTest("Optional ZipVoice model is not installed")
+        model=local_clone.model_dir()
+        text="你好，欢迎使用声画。现在我们来录制一段清晰自然的中文旁白。"
+        wav=self.root/"reference.wav"
+        offline_voice.synthesize(text,wav)
+        sample=self.api._asset(wav,"sample")
+        with patch.object(local_clone,"user_root",return_value=self.root/"test-profile"),patch.object(local_clone,"model_dir",return_value=model),patch("urllib.request.urlopen",side_effect=AssertionError("unexpected network access")),patch.object(app,"tts_cache_root",return_value=self.root/"cache"):
+            result=self.run_job("clone",dict(mode="local",name="demo",sampleId=sample["id"],transcript=text))
+            self.assertIn(result["voice"],Api(self.server,self.root).bootstrap()["voices"][app.TTS_PROVIDER_CLONE].values())
+            data=dict(tts=dict(provider=result["provider"],voice=result["voice"],rate="+0%",volume="+0%",pitch="+0Hz"),rows=[dict(start=0,end=3,text="这是一段新的测试旁白。")],studio=dict(natural=False,container="MP4",resolution="原始",backdrop=True,duck=False),audio=dict(generate_voiceover=True,mute_original=True,background_volume=0),subtitles=dict(burn=True,size=42,annotation_size=30))
+            preview=self.run_job("preview",data)
+            self.assertGreater(app.media_duration(FF,self.api._path(preview["id"],"track")),0.3)
+            self.assertEqual(self.api.cue_plan(data),[True])
+            video=self.root/"silent.mp4"
+            app.run([FF,"-f","lavfi","-i","color=s=160x90:d=3",str(video)])
+            data["mediaId"]=self.api._video(video)["id"]
+            self.assertTrue(self.run_job("track",data)["peaks"])
+            output=self.root/"cloned.mp4"
+            with patch.object(self.api,"_dialog",return_value=[output]):
+                self.run_job("export",data)
+            self.assertTrue(app.media_has_audio(FF,output))
+
     def test_project_roundtrip_without_credentials(self):
         source=self.root/"clip.mp4"
         source.write_bytes(b"fixture")
         asset=self.api._asset(source,"video")
         path=self.root/"studio.shenghua.json"
         data={"active":asset["id"],"media":{asset["id"]:[{"start":0,"end":1,"text":"片段"}]},
-              "ai":{"provider":"Qwen API","api_key":"never-persist-this"},"tts":{},"studio":{},"audio":{},"subtitles":{}}
+              "ai":{"provider":"Qwen API","api_key":"never-persist-this"},"tts":{"provider":app.TTS_PROVIDER_LOCAL,"local_model":"omnivoice","local_voice":"guide",
+              "local_url":"http://localhost:3900/v1","api_key":"never-persist-this"},"studio":{"pronunciations":{"UI":"优艾"}},"audio":{},"subtitles":{}}
         with patch.object(self.api,"_dialog",return_value=[path]),patch.object(app,"media_duration",return_value=2),patch.object(app,"media_has_audio",return_value=False):
             self.api.save_project(data)
             self.assertNotIn("never-persist-this",path.read_text(encoding="utf8"))
@@ -113,4 +191,7 @@ class WebStudioTests(unittest.TestCase):
             self.assertTrue(self.window.finished.wait(5))
             result=self.window.events[-1]["result"]
             self.assertEqual(result["media"][0]["cues"],data["media"][asset["id"]])
+            self.assertNotIn("local_voice",result["project"]["tts"])
+            self.assertNotIn("local_url",result["project"]["tts"])
+            self.assertEqual(result["project"]["studio"]["pronunciations"],{"UI":"优艾"})
 

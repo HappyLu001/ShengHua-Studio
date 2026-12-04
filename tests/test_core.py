@@ -217,6 +217,31 @@ class AIProviderTests(unittest.TestCase):
         )
         self.assertEqual([(cue.start, cue.end, cue.text) for cue in result], [(2.0, 4.0, "汽车驶离停车场")])
 
+    def test_caption_budget_uses_final_intervals_and_rewrites_only_overruns(self):
+        from json import dumps, loads
+        frames = [0.5, 2.5, 6.0]
+        bounds = app.visual_caption_boundaries(frames, 8.0)
+        self.assertEqual(bounds, [0, 1.5, 4.25, 8.0])
+        self.assertEqual(app.caption_limits(bounds, "+10%"), [4, 8, 12])
+        self.assertEqual(app.caption_limits(bounds, "-50%"), [2, 4, 6])
+        def reply(_config, messages, **_kwargs):
+            body = messages[-1]["content"]
+            if isinstance(body, list):
+                labels = [part["text"] for part in body if part["type"] == "text"]
+                self.assertIn("最多4字", labels[1])
+                self.assertIn("最多12字", labels[-1])
+                texts = ["穿着蓝色衣服的男子打开了大门", "男子进屋", ""]
+                return dumps({"items": [{"index": i, "text": t} for i, t in enumerate(texts)]})
+            self.assertEqual([(r["index"],r["limit"]) for r in loads(body)], [(0,4)])
+            return dumps({"items":[{"index":0,"text":"男子开门"}]})
+        with tempfile.TemporaryDirectory() as folder:
+            image = Path(folder)/"frame.jpg"
+            image.write_bytes(b"frame")
+            with mock.patch.object(app, "sample_video_frames", return_value=(8, [(t,image) for t in frames])), mock.patch.object(app, "api_chat_completion", side_effect=reply) as chat:
+                cues = app.generate_visual_caption_cues(image, app.AIProviderConfig("本地视觉模型", "local", "http://localhost", "test"), lambda _: None)
+        self.assertEqual(chat.call_count, 2)
+        self.assertEqual([(c.start,c.end,c.text) for c in cues], [(0,1.5,"男子开门"),(1.5,4.25,"男子进屋")])
+
     def test_visual_caption_request_contains_images_and_timestamps(self) -> None:
         config = app.AIProviderConfig("DeepSeek API", "secret", "https://api.deepseek.com", "deepseek-flash")
         with tempfile.TemporaryDirectory() as name:

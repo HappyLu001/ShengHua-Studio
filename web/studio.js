@@ -12,7 +12,12 @@ const [fontSize,noteSize,burn,backdrop] = $("tabPanel-subtitle").querySelectorAl
 const [resolution,container] = $("exportModal").querySelectorAll("select");
 const endpoint=modelField.cloneNode();
 endpoint.placeholder="API 地址"; endpoint.value=""; endpoint.setAttribute("aria-label","API 地址");
-modelField.after(endpoint);
+endpoint.id="visionEndpoint";
+const addressField=document.createElement("div");
+addressField.className="audit-field";
+const addressLabel=document.createElement("label");
+addressLabel.htmlFor=endpoint.id;addressLabel.textContent="接口地址 (Base URL)";
+addressField.append(addressLabel,endpoint);modelField.parentElement.after(addressField);
 let config, activeMedia=null, reference=null, bgm=null, track=null, revision=0, epoch=0;
 let natural=false, duck=false, musicVolume=.2, voiceMuted=false, solo=false, hideSubs=false;
 let position=[.5,.92], outputDir="", dirty=false, lastDraft="", exportJob=null, lastView=0, nextId=1;
@@ -40,19 +45,31 @@ function markSaved(caption){
     dot.title=caption;dot.classList.replace("bg-amber-400","bg-emerald-500");
 }
 function changed(){
+    scheduleCuePlan();
     revision++;markDirty();track=null;narration.pause();narration.removeAttribute("src");
     drawPeaks();syncSound();
 }
 function opts(select,values){select.replaceChildren(...Object.entries(values).map(([label,value])=>new Option(label,value)))}
 function providerChanged(){
-    const v=config.vision[visionSelect.value]; modelField.value=v.model;endpoint.value=v.base_url;
+    const v=config.vision[visionSelect.value]; const pref=config.visionPreferences?.[visionSelect.value];
+    modelField.value=pref?.model||v.model;endpoint.value=pref?.base_url||v.base_url;
     visionKey.disabled=visionSelect.value==="本地离线";
     renderKey(visionSelect,visionKey);
 }
+let preferenceWrite=Promise.resolve();
+function rememberVision(){
+    const ai=settings().ai;
+    config.visionPreferences[ai.provider]={model:ai.model,base_url:ai.base_url};
+    defaultSettings.ai={...ai};
+    preferenceWrite=preferenceWrite.then(()=>api().save_vision_preference(ai.provider,ai.model,ai.base_url))
+        .catch(()=>showToast("推理服务设置未能保存","warn"));
+}
 function voiceOptions(){
-    const provider=ttsSelect.value===config.tts[0]?config.tts[1]:ttsSelect.value;
+    const provider=ttsSelect.value;
     opts($("voiceSelect"),config.voices[provider]);
-    ttsKey.disabled=ttsSelect.value===config.tts[0]||ttsSelect.value===config.tts[1];
+    ttsKey.disabled=[config.edgeTts,config.localTts,config.cloneTts].includes(ttsSelect.value);
+    $("localTtsInfo").hidden=ttsSelect.value!==config.localTts;
+    $("ttsKeyBox").hidden=ttsKey.disabled;
     renderKey(ttsSelect,ttsKey);
     $("timelineVoiceLabel").textContent=$("voiceSelect").selectedOptions[0]?.text||"";
 }
@@ -70,6 +87,7 @@ function writeKey(select,field,value){
         if(value)savedKeys.add(provider);else savedKeys.delete(provider);
         if(select.value===provider && field.value.trim()===value)renderKey(select,field);
     });
+    keyWrites.then(()=>scheduleCuePlan(true),()=>{});
     keyWrites.catch(()=>showToast("密钥未能保存，请重新输入。","warn","test"));
 }
 function normalize(rows){
@@ -86,21 +104,23 @@ function settings(){
         tts:{provider:ttsSelect.value,voice:$("voiceSelect").value,rate:val("rateSlider","%"),volume:val("volSlider","%"),pitch:val("pitchSlider","Hz")},
         audio:{generate_voiceover:generate.checked,mute_original:muteSource.checked,background_volume:musicVolume},
         subtitles:{burn:burn.checked,size:+fontSize.value,annotation_size:+noteSize.value,position},
-        studio:{resolution:resolution.value,container:container.value,natural,duck,backdrop:backdrop.checked,snap:snapEnabled,zoom:zoomLevel}};
+        studio:{pronunciations:{...pronunciations},resolution:resolution.value,container:container.value,natural,duck,backdrop:backdrop.checked,snap:snapEnabled,zoom:zoomLevel}};
 }
 function restoreOptions(doc){
     const {ai={},tts={},audio={},studio={},subtitles:style={}}=doc;
     visionSelect.value=Object.hasOwn(config.vision,ai.provider)?ai.provider:defaultSettings.ai.provider;
     providerChanged();modelField.value=ai.model||modelField.value;endpoint.value=ai.base_url||endpoint.value;
-    ttsSelect.value=config.tts.includes(tts.provider)?tts.provider:config.tts[0];voiceOptions();
-    if(tts.voice){if(!Array.from($("voiceSelect").options).some(o=>o.value===tts.voice))$("voiceSelect").add(new Option(tts.voice,tts.voice));$("voiceSelect").value=tts.voice}
+    pronunciations={...(studio.pronunciations||{})};
+    const provider=tts.provider==="本地 TTS（OpenAI 兼容）"?config.localTts:tts.provider;
+    ttsSelect.value=config.tts.includes(provider)?provider:config.edgeTts;voiceOptions();
+    if(tts.voice && provider!==config.localTts){if(!Array.from($("voiceSelect").options).some(o=>o.value===tts.voice))$("voiceSelect").add(new Option(tts.voice,tts.voice));$("voiceSelect").value=tts.voice}
     for(const [id,value,suffix] of [["rate",tts.rate??10,"%"],["vol",tts.volume??0,"%"],["pitch",tts.pitch??0,"Hz"]]){
         $(id+"Slider").value=parseInt(value,10);updateSliderLabel(id,$(id+"Slider").value,suffix);
     }
     generate.checked=audio.generate_voiceover??true;muteSource.checked=audio.mute_original??false;musicVolume=audio.background_volume??.2;
     duck=!!studio.duck;backdrop.checked=studio.backdrop??true;burn.checked=style.burn??true;
     fontSize.value=style.size??42;noteSize.value=style.annotation_size??30;position=style.position||[.5,.92];
-    subtitlePlacement();updateSubtitleFontSize(fontSize.value);$("noteSizeVal").textContent=noteSize.value+" px";
+    updateSubtitleFontSize(fontSize.value);$("noteSizeVal").textContent=noteSize.value+" px";
     $("liveSubtitleText").classList.toggle("bg-black/65",backdrop.checked);
     setAlignMode(document.querySelectorAll(".align-btn")[studio.natural?1:0]);
     if(snapEnabled!==(studio.snap??true))toggleSnap();
@@ -109,9 +129,12 @@ function restoreOptions(doc){
 }
 function renderLibrary(){
     const list=$("mediaList");list.replaceChildren();$("mediaCount").textContent=entries.size+" 项";
+    if(!entries.size)list.innerHTML='<div class="media-empty"><strong>尚未导入视频素材</strong><small>点击上方或拖入本地视频</small></div>';
     for(const item of entries.values()){
         const card=template.cloneNode(true), labels=card.querySelector("[data-media-labels]").children;
-        labels[0].textContent=item.name;labels[1].textContent=item.details||(item.hasAudio?"包含原声":"无声视频");
+        labels[0].textContent=item.name;const details=(item.details||"").replace(/\s+/g," ").trim().replace(/(\d+(?:\.\d+)?)\s*fps/i,(_,fps)=>Math.round(Number(fps))+"fps");
+        labels[1].textContent=details||(item.hasAudio?"包含原声":"无声视频");
+        labels[1].title=labels[1].textContent;
         if(item.poster){card.firstElementChild.style.backgroundImage="url("+item.poster+")";card.firstElementChild.style.backgroundSize="cover"}
         card.querySelector("span").textContent=formatShortTime(item.duration);
         card.classList.toggle("border-blue-500/35",item===activeMedia);
@@ -126,11 +149,11 @@ function renderLibrary(){
     }
     lucide.createIcons();
 }
-function removeMedia(item){
+async function removeMedia(item){
     if(!entries.has(item.id))return;
     const current=item===activeMedia;
     const cues=current?subtitles:item.cues;
-    if(cues?.length&&!confirm("移除「"+item.name+"」及其 "+cues.length+" 条脚本？磁盘上的视频文件会保留。"))return;
+    if(cues?.length&&!await studioConfirm({title:"移除视频素材？",desc:"移除「"+item.name+"」及其 "+cues.length+" 条脚本。磁盘上的视频文件会保留。",okText:"移除素材",danger:true}))return;
     const items=Array.from(entries.values()), index=items.indexOf(item);
     entries.delete(item.id);
     if(current){
@@ -142,9 +165,10 @@ function removeMedia(item){
     showToast("已从项目中移除「"+item.name+"」");
 }
 function activate(item){
+    if(activeMedia!==item)clearChatSession();
     for(const kind of ["captions","polish","translate","track","preview","strip","separate","proxy","music_proxy","export"])clearFeedback(kind);
     if(activeMedia)activeMedia.cues=subtitles;
-    player.pause();audition.pause();multiSelection.clear();changed();activeMedia=item;undoStack=[];redoStack=[];updateUndoRedoUI();
+    player.pause();audition.pause();multiSelection.clear();changed();activeMedia=item;$("videoSubtitleOverlay").classList.toggle("draggable-subtitle",!!item);undoStack=[];redoStack=[];updateUndoRedoUI();
     subtitles=item?.cues||[];TOTAL_DURATION=item?.duration||0;currentTime=0;noteEl.textContent="";activeSubId=subtitles[0]?.id||0;
     bgm=item?.bgm||null;separation.checked=!!item?.separated;setMusic();
     if(item){player.src=item.proxy||item.url}else{player.removeAttribute("src");player.load()}
@@ -175,12 +199,12 @@ async function saveProject(draft){
     if(name){if(draft){lastDraft=signature;markSaved("草稿已保存")}else{markSaved("项目已保存");$("projectTitle").textContent=name;dirty=false;savedIndicator()}}
 }
 function reset(){
-    epoch++;activate(null);entries.clear();renderLibrary();restoreOptions(defaultSettings);lastDraft="";dirty=false;
+    clearChatSession();epoch++;activate(null);entries.clear();renderLibrary();restoreOptions(defaultSettings);lastDraft="";dirty=false;
     outputDir="";$("projectTitle").textContent="未命名项目";markSaved("新项目");
 }
-function newProject(){if(!dirty||confirm("放弃当前未保存的更改，新建项目？"))reset()}
+async function newProject(){if(!dirty||await studioConfirm({title:"新建项目？",desc:"当前未保存的更改将被放弃。",okText:"新建项目",danger:true}))reset()}
 async function openProject(draft){
-    if(dirty&&!confirm("打开项目将替换当前工作区，是否继续？"))return;
+    if(dirty&&!await studioConfirm({title:"打开项目？",desc:"当前工作区将被替换，未保存的更改将丢失。",okText:"继续打开",danger:true}))return;
     await job("open",token=>api().open_project(token,draft),result=>{
         reset();restoreOptions(result.project);addMedia(result.media);bgm=result.bgm;
         if(activeMedia)activeMedia.bgm=bgm;setMusic();outputDir=result.project.output_directory||"";
@@ -190,9 +214,10 @@ async function openProject(draft){
 // Feedback stays in the layout so it never covers transport or synthesis controls.
 const feedbackSlots = new Map();
 function slotFor(kind){
+    if(kind==="clone")return $("cloneFeedback");
     const locations={
         voices:["button[onclick*=\"runAction('voices')\"]",1],strip:["button[onclick*=\"runAction('strip')\"]",1],
-        test:["button[onclick*=\"runAction('test')\"]",1],track:["#batchSynthBtn",0],
+        retake:["#changedSynthBtn",1],test:["button[onclick*=\"runAction('test')\"]",1],track:["#batchSynthBtn",0],
         preview:["#previewVoiceBtn",1],separate:["#separate",2],clone:["#cloneVoiceName",1],
         import:["#dropZone",0],export:["#exportProgressWrap",0],
     };
@@ -207,7 +232,7 @@ function slotFor(kind){
     return feedbackSlots.get(kind);
 }
 function showToast(message,type="info",kind="general",retry=null){
-    const dialog=document.querySelector("dialog[open]");
+    const dialog=document.querySelector(".studio-dialog:modal")||document.querySelector("dialog[open]");
     let slot=slotFor(kind);
     if(dialog&&kind==="general"){
         slot=dialog.querySelector(".inline-feedback");
@@ -242,13 +267,19 @@ function job(kind,start,done,guard=true,finish=()=>{},retry=null){
     }).catch(error=>{pending.delete(token);finish();taskStatus();showToast(error.message||String(error),"warn",kind,retry)});
 }
 window.studioEvent=e=>{
-    if(e.kind==="drop"&&e.status==="done"){onImport(e.result);return}
+    if(e.kind==="sampleDrop"){
+        if($("cloneDrop").hidden || $("cloneDrop").disabled || $("cloneModal").classList.contains("hidden"))return;
+        if(e.status==="done")setReference(e.result);else $("cloneProgress").textContent=e.message;
+        return;
+    }
+    if(e.kind==="drop"&&e.status==="done"){addMedia(e.result);return}
     if(e.kind==="drop"&&e.status==="error"){showToast(e.message,"warn","import",importVideos);return}
     const ctx=pending.get(e.job);if(!ctx)return;
     if(e.status==="progress"){
         if(e.message)ctx.statusText=e.message;
         if(e.percent!=null)ctx.percent=e.percent;
         taskStatus();
+        if(e.kind==="clone"&&e.message)$("cloneProgress").textContent=e.message;
         if(e.kind==="export"){
             if(e.percent!=null){const p=Math.round(e.percent);$("exportPercent").textContent=p+"%";$("exportBar").style.width=p+"%"}
             if(e.message)$("exportProgressWrap").firstElementChild.firstElementChild.textContent=e.message;
@@ -265,11 +296,7 @@ window.studioEvent=e=>{
     try{ctx.done(e.result)}catch(error){showToast(error.message,"warn",ctx.kind,ctx.retry)}
 };
 async function importVideos(){
-    await job("import",token=>api().import_videos(token),onImport,false,()=>{},importVideos);
-}
-function onImport(items){
-        addMedia(items);
-        if(items.length&&visionSelect.value!=="本地离线"&&(savedKeys.has(visionSelect.value)||visionKey.value||visionSelect.value==="本地视觉模型"))aiGenerateSubtitles();
+    await job("import",token=>api().import_videos(token),addMedia,false,()=>{},importVideos);
 }
 async function importSubs(){
     if(!activeMedia)return showToast("请先导入视频","warn");
@@ -277,61 +304,304 @@ async function importSubs(){
     if(rows){saveHistory();subtitles=normalize(rows);refreshCues()}
 }
 async function exportSRT(){const path=await api().subtitles("export",serialize());if(path)showToast("字幕已保存："+path,"success")}
-const taskLabels={test:"测试视觉服务",voices:"刷新在线音色",captions:"分析视频画面",polish:"润色脚本",translate:"翻译脚本",preview:"生成试听",track:"合成全片配音",export:"导出视频",separate:"提取原片伴奏",clone:"克隆音色",proxy:"转换预览格式",music_proxy:"转换配乐预览格式",strip:"移除内封字幕"};
+const taskLabels={retake:"重配本句",test:"测试视觉服务",voices:"刷新在线音色",captions:"分析视频画面",polish:"润色脚本",translate:"翻译脚本",preview:"生成试听",track:"合成全片配音",export:"导出视频",separate:"提取原片伴奏",clone:"克隆音色",proxy:"转换预览格式",music_proxy:"转换配乐预览格式",strip:"移除内封字幕"};
 async function runAction(kind,extra={}){
     if(!activeMedia&&!["test","voices","clone","preview"].includes(kind))return showToast("请先导入视频","warn",kind);
     if(Array.from(pending.values()).some(x=>x.kind===kind))return showToast("该任务正在执行");
-    if(["track","export","translate","polish"].includes(kind)&&!subtitles.length)return showToast("请先添加脚本","warn",kind);
+    if((["track","translate","polish"].includes(kind)||(kind==="export"&&!activeMedia?.separated))&&!subtitles.length)return showToast("请先添加脚本","warn",kind);
     try{await keyWrites}catch(error){showToast(error.message||String(error),"warn",kind,()=>runAction(kind,extra));return}
-    const data={...settings(),mediaId:activeMedia?.id,rows:serialize(),bgm:bgm?.id,...extra};
+    const data={...settings(),mediaId:activeMedia?.id,rows:serialize(),bgm:bgm?.id,separated:!!activeMedia?.separated,...extra};
     if(["captions","test","voices","proxy","music_proxy","separate","strip","clone"].includes(kind))data.rows=[];
     const btn={track:$("batchSynthBtn"),preview:$("previewVoiceBtn"),captions:$("aiMenuBtn"),export:$("startExportBtn")}[kind];
     if(btn)btn.disabled=true;
     if(kind==="export")$("exportProgressWrap").classList.remove("hidden");
     const retry=()=>runAction(kind,extra);
     return job(kind,token=>{
+        if(kind==="retake"){pending.get(token).cueId=extra.cueId;paintCuePlan()}
         if(kind==="export")exportJob=token;
         return api().task(kind,token,data);
     },result=>{
         if(["translate","polish","captions"].includes(kind)){saveHistory();subtitles=normalize(result);refreshCues();showToast(({captions:"字幕已生成",polish:"脚本已润色",translate:"翻译已完成"})[kind],"success",kind)}
-        if(kind==="preview"){audition.src=result.url;audition.play()}
-        if(kind==="track"){track=result;narration.src=result.url;drawPeaks();syncSound();showToast("配音已就绪，可播放试听","success","track")}
+        if(kind==="preview"||kind==="retake"){
+            if(kind==="retake"){player.pause();changed();seekTime(extra.cueStart||0)}
+            audition.src=result.url;audition.play();scheduleCuePlan(true);
+        }
+        if(kind==="track"){track=result;narration.src=result.url;drawPeaks();syncSound();scheduleCuePlan(true);
+            if(extra.reviewStart!==undefined){
+                if(!isAiAudioMode)toggleAudioCompare();
+                seekTime(Math.max(0,extra.reviewStart-1));player.play().catch(()=>{});
+            }showToast("配音已就绪，可播放试听","success","track")}
         if(kind==="test")showToast(result,"success","test");
         if(kind==="proxy"){activeMedia.proxy=result;player.src=result}
         if(kind==="music_proxy"&&bgm?.id===data.bgm){bgm.proxy=result;music.src=result;syncSound(true)}
-        if(kind==="voices"){config.voices[config.tts[1]]={...config.voices[config.tts[1]],...result};voiceOptions();showToast("已刷新","success","voices")}
+        if(kind==="voices"){config.voices[config.edgeTts]={...config.voices[config.edgeTts],...result};voiceOptions();showToast("已刷新","success","voices")}
         if(kind==="export"){closeExportModal();showToast("已导出："+result,"success")}
-        if(kind==="separate"){bgm=result;activeMedia.bgm=result;activeMedia.separated=true;separation.checked=true;muteSource.checked=true;setMusic()}
+        if(kind==="separate"){activeMedia.muteBeforeSeparation=muteSource.checked;bgm=result;activeMedia.bgm=result;activeMedia.separated=true;separation.checked=true;muteSource.checked=true;setMusic();markDirty();showToast("已分离并载入伴奏，可播放试听或导出视频","success","separate")}
         if(kind==="strip")addMedia([result]);
-        if(kind==="clone"){config.voices[config.tts[2]][result.name]=result.voice;ttsSelect.value=config.tts[2];voiceOptions();$("voiceSelect").value=result.voice;closeCloneModal();showToast("克隆音色已保存","success")}
+        if(kind==="clone"){
+            if(result.provider===config.cloneTts)config.cloneInstalled=true;
+            config.voices[result.provider][result.name]=result.voice;ttsSelect.value=result.provider;voiceOptions();
+            $("voiceSelect").value=result.voice;$("timelineVoiceLabel").textContent=result.name;changed();
+            closeCloneModal();showToast("克隆音色已保存，可点击试听","success");
+        }
     },!["export","test","voices","clone","proxy"].includes(kind),()=>{
         if(btn)btn.disabled=false;
+        if(kind==="retake")paintCuePlan();
+        if(kind==="clone"){$("cloneProgress").textContent="";updateCloneForm(false)}
+        if(["preview","retake","track","export"].includes(kind))scheduleCuePlan(true);
         if(kind==="export")exportJob=null;
         if(kind==="separate")separation.checked=!!activeMedia?.separated;
     },retry);
 }
-function aiGenerateSubtitles(){if(!subtitles.length||confirm("重新生成会替换当前视频的字幕，继续？"))runAction("captions")}
+async function aiGenerateSubtitles(){if(!subtitles.length||await studioConfirm({title:"重新生成字幕？",desc:"新字幕将替换当前视频的字幕。",okText:"重新生成",danger:true}))runAction("captions")}
 function aiTranslateSubtitles(){runAction("translate")}
 function aiPolishSubtitles(){runAction("polish")}
 function previewVoiceSound(id){
     const row=subtitles.find(s=>s.id===(id||activeSubId))||subtitles[0];
     runAction("preview",{rows:row?serialize([row]):[{start:0,end:60,text:"你好，这是一段配音试听。"}]});
 }
+let pronunciations={};
+let planTimer, planVersion=0, lastPlan="", readyCues=new Map();
+function paintCuePlan(){
+    const missing=subtitles.filter(s=>readyCues.get(s.id)===false);
+    const btn=$("changedSynthBtn");
+    btn.disabled=!missing.length;
+    btn.querySelector("span").textContent=missing.length?"重配改动的 "+missing.length+" 句":"重配改动句";
+    const retake=Array.from(pending.values()).find(x=>x.kind==="retake" && x.media===activeMedia?.id && x.epoch===epoch);
+    for(const group of document.querySelectorAll("[data-take-id]")){
+        const id=Number(group.dataset.takeId),ready=readyCues.get(id);
+        const state=retake?.cueId===id?"loading":ready===true?"done":ready===false?"dirty":"unknown";
+        group.dataset.state=state;
+        group.querySelector(".cue-label").textContent=state==="loading"?"合成中":state==="done"?"已配":"待检查";
+        group.querySelector(".cue-retake").disabled=state==="loading";
+    }
+}
+function scheduleCuePlan(force=false){
+    if(!config)return;
+    if(force)lastPlan=null;
+    const version=++planVersion;
+    clearTimeout(planTimer);
+    planTimer=setTimeout(async()=>{
+        const rows=serialize(),ids=subtitles.map(s=>s.id),{tts,studio}=settings();
+        const signature=JSON.stringify([activeMedia?.id,ids,rows,tts,studio.pronunciations]);
+        if(!force&&signature===lastPlan){paintCuePlan();return}
+        try{
+            const valid=rows.map((r,i)=>r.text.trim()&&r.end>r.start?i:-1).filter(i=>i>=0);
+            const flags=valid.length?await api().cue_plan({rows:valid.map(i=>rows[i]),tts,studio}):[];
+            if(version!==planVersion)return;
+            lastPlan=signature;readyCues=new Map(valid.map((i,j)=>[ids[i],flags[j]]));
+        }catch{if(version!==planVersion)return;lastPlan="";readyCues.clear()}
+        paintCuePlan();
+    },160);
+}
+function retakeCue(id){
+    const row=subtitles.find(s=>s.id===id);
+    if(row)runAction("retake",{rows:serialize([row]),cueStart:row.start,cueId:id});
+}
+function synthesizeChanged(){
+    const first=subtitles.find(s=>readyCues.get(s.id)===false);
+    if(first)runAction("track",{reviewStart:first.start});
+}
+function editDictionary(){
+    const {d,body,button}=panel("项目发音词典","book-open");
+    const label=document.createElement("label");
+    label.className="audit-field";label.textContent="每行填写一组「原词=读音」。单句纠音优先。";
+    const input=document.createElement("textarea");
+    input.className="dict-text";input.rows=8;input.placeholder="UI=优艾";
+    input.value=Object.entries(pronunciations).map(([word,reading])=>word+"="+reading).join("\n");
+    label.append(input);body.append(label);
+    button("保存",()=>{
+        const entries=Object.create(null);
+        for(const line of input.value.split(/\r?\n/)){
+            if(!line.trim())continue;
+            const pos=line.indexOf("="),word=line.slice(0,pos).trim(),reading=line.slice(pos+1).trim();
+            if(pos<1||!word||!reading||Object.hasOwn(entries,word)){
+                input.setCustomValidity("请检查重复词条或缺少原词、读音的行");input.reportValidity();return;
+            }
+            entries[word]=reading;
+        }
+        pronunciations=entries;changed();d.close();
+    });
+    input.oninput=()=>input.setCustomValidity("");
+    button("取消",()=>d.close());
+}
 function batchSynthesizeAll(){runAction("track")}
 function startExport(){runAction("export")}
-async function selectSample(){reference=await api().choose_audio("sample");if(reference)showToast(reference.name,"success","clone")}
+const sampleAudio=new Audio();
+function cloneTime(sec){
+    const ticks=Math.floor(Math.max(0,sec||0)*10);
+    return String(Math.floor(ticks/600)).padStart(2,"0")+":"+String(Math.floor(ticks/10)%60).padStart(2,"0")+"."+ticks%10;
+}
+function plotCloneWave(canvas,values,color){
+    const ctx=canvas.getContext("2d"),w=canvas.width,h=canvas.height;
+    ctx.clearRect(0,0,w,h);
+    const step=w/values.length;
+    values.forEach((v,i)=>{const size=Math.max(2,Math.sqrt(v)*h);
+        ctx.fillStyle=color;ctx.fillRect(i*step,(h-size)/2,Math.max(1,step-1),size)});
+}
+function stopSamplePlayback(){
+    sampleAudio.pause();sampleAudio.removeAttribute("src");sampleAudio.load();
+}
+function setReference(sample){
+    stopSamplePlayback();reference=sample;
+    $("sampleCard").hidden=!sample;$("cloneProgress").textContent="";
+    if(!sample)return;
+    $("sampleCaption").textContent=sample.name;
+    $("sampleDuration").textContent=cloneTime(sample.duration);
+    const good=sample.duration>=2 && sample.duration<=30;
+    $("sampleGrade").textContent=good?"时长极佳":sample.duration<2?"不足 2 秒":"超过 30 秒";
+    $("sampleGrade").classList.toggle("vc-good",good);
+    plotCloneWave($("sampleWave"),sample.peaks||[],"#60a5fa");
+}
+async function selectSample(){
+    if($("cloneDrop").disabled)return;
+    try{const sample=await api().choose_audio("sample");if(sample)setReference(sample)}
+    catch(error){$("cloneProgress").textContent=error.message||String(error)}
+}
+$("cloneDrop").onclick=selectSample;
+$("sampleRemove").onclick=()=>setReference(null);
+function playbackIcon(){
+    const playing=!sampleAudio.paused;
+    $("samplePlay").setAttribute("aria-label",playing?"暂停试听":"播放参考音频");
+    $("samplePlay").innerHTML=playing?'<i data-lucide="pause"></i>':'<i data-lucide="play"></i>';
+    lucide.createIcons();
+}
+sampleAudio.onplay=sampleAudio.onpause=sampleAudio.onended=playbackIcon;
+$("samplePlay").onclick=async()=>{
+    const sample=reference,seq=recordSeq;
+    if(!sample || cloneRecording || recordWaiting)return;
+    if(!sampleAudio.paused){sampleAudio.pause();return}
+    try{
+        if(!sampleAudio.getAttribute("src"))sampleAudio.src=sample.preview||sample.url;
+        try{await sampleAudio.play()}
+        catch(error){
+            if(error.name!=="NotSupportedError" || sample.preview)throw error;
+            sample.preview=await api().sample_preview(sample.id);
+            if(reference!==sample || seq!==recordSeq || $("cloneModal").classList.contains("hidden"))return;
+            sampleAudio.src=sample.preview;await sampleAudio.play();
+        }
+    }catch(error){if(error.name!=="AbortError")$("cloneProgress").textContent="无法试听："+(error.message||error)}
+};
+function cloneSource(upload){
+    $("micPane").hidden=upload;$("cloneDrop").hidden=!upload;
+    $("micTab").setAttribute("aria-pressed",!upload);$("fileTab").setAttribute("aria-pressed",upload);
+}
+$("micTab").onclick=()=>cloneSource(false);$("fileTab").onclick=()=>cloneSource(true);
+const clonePrompts=[$("cloneExample").textContent,"打开视频，跟着画面一步一步操作，就能完成今天的练习。","清晨的阳光穿过窗帘，桌上的咖啡还冒着热气。"];
+let promptIndex=0;
+$("nextExample").onclick=()=>{$("cloneExample").textContent=clonePrompts[++promptIndex%clonePrompts.length]};
+function updateCloneForm(working=Array.from(pending.values()).some(x=>x.kind==="clone")){
+    const local=$("cloneMethod").value==="local",locked=working||cloneRecording||recordWaiting;
+    $("cloneTextBox").hidden=!local;
+    $("cloneBadge").textContent=local?(config.cloneInstalled?"本地已就绪":"待下载模型"):"阿里云";
+    $("cloneBadge").classList.toggle("vc-good",local&&config.cloneInstalled);
+    $("cloneHint").textContent=local?"音频仅留存本机处理，支持 2~30 秒清晰干声。":"创建音色时，参考录音的前 30 秒将上传到阿里云。";
+    $("cloneFootHint").textContent=local?(config.cloneInstalled?"本机处理":"首次下载约 156 MiB"):"使用阿里云克隆服务";
+    $("startCloneBtn").querySelector("span").textContent=working?"正在创建…":local&&!config.cloneInstalled?"下载模型并创建音色":"创建克隆音色";
+    $("startCloneBtn").setAttribute("aria-busy",working);
+    for(const id of ["startCloneBtn","cloneMethod","cloneMic","micTab","fileTab","cloneDrop","nextExample","sampleRemove","samplePlay"])$(id).disabled=locked;
+    $("cloneRecord").disabled=working||recordWaiting;
+    $("cloneRecord").dataset.active=cloneRecording;
+    $("micWave").querySelector("span").hidden=cloneRecording;
+    $("micWave").querySelector("canvas").hidden=!cloneRecording;
+}
+document.addEventListener("keydown",event=>{
+    if(!$("cloneModal").classList.contains("hidden")){
+        if(event.key==="Escape"){event.preventDefault();closeCloneModal()}
+        if(event.key==="Escape")event.stopImmediatePropagation();
+    }
+},true);
+$("cloneModal").addEventListener("keydown",event=>event.stopPropagation());
+let cloneRecording=false,recordWaiting=false,recordSeq=0,micTimer;
+async function loadMicrophones(){
+    const select=$("cloneMic"),previous=select.value;
+    try{
+        const devices=await api().microphone_devices();
+        select.replaceChildren(new Option("系统默认麦克风",""),...devices.map(d=>new Option(d.name,String(d.id))));
+        if(devices.some(d=>String(d.id)===previous))select.value=previous;
+    }catch{$("cloneProgress").textContent="无法列出麦克风，请检查 Windows 输入设备设置。"}
+}
+async function stopCloneRecording(discard=false){
+    if(!cloneRecording||recordWaiting)return;
+    const seq=recordSeq;
+    clearInterval(micTimer);recordWaiting=true;updateCloneForm();
+    try{
+        const sample=await api().finish_microphone(discard);
+        if(!discard && seq===recordSeq && sample){
+            setReference(sample);
+            if($("cloneMethod").value==="local"&&!cloneTranscript.value.trim())$("cloneProgress").textContent="照读了推荐台词？点「填入示范稿」即可。";
+        }
+    }catch(error){if(seq===recordSeq)$("cloneProgress").textContent=error.message||String(error)}
+    finally{
+        cloneRecording=false;recordWaiting=false;$("cloneRecord").textContent="开始录制参考音";updateCloneForm();
+    }
+}
+function cancelCloneRecording(){
+    recordSeq++;stopCloneRecording(true);
+}
+$("cloneRecord").onclick=async()=>{
+    if(recordWaiting)return;
+    if(cloneRecording){await stopCloneRecording();return}
+    const seq=++recordSeq;
+    stopSamplePlayback();$("micClock").textContent="00:00.0";
+    recordWaiting=true;updateCloneForm();
+    $("cloneProgress").textContent="正在打开麦克风…";
+    try{
+        const device=$("cloneMic").value;
+        const name=await api().start_microphone(device===""?null:Number(device));
+        if(seq!==recordSeq){await api().finish_microphone(true);return}
+        cloneRecording=true;$("cloneRecord").textContent="停止并使用录音";
+        $("cloneProgress").textContent="正在录音 · "+name;
+        const start=performance.now(),levels=Array(30).fill(0);
+        let polling=false;
+        function tick(){
+            const elapsed=(performance.now()-start)/1000;
+            $("micClock").textContent=cloneTime(Math.min(30,elapsed));
+            if(elapsed>=30){stopCloneRecording();return}
+            if(polling)return;
+            polling=true;
+            api().microphone_level().then(level=>{
+                if(seq!==recordSeq || !cloneRecording)return;
+                levels.shift();levels.push(level);plotCloneWave($("micWave").querySelector("canvas"),levels,"#fb7185");
+            }).catch(()=>{}).finally(()=>polling=false);
+        }
+        tick();micTimer=setInterval(tick,100);
+    }catch(error){if(seq===recordSeq)$("cloneProgress").textContent=error.message||String(error)}
+    finally{recordWaiting=false;updateCloneForm()}
+};
+const cloneTranscript=$("cloneTranscript");
+cloneTranscript.addEventListener("input",()=>{
+    $("cloneTextError").hidden=true;
+    cloneTranscript.removeAttribute("aria-invalid");
+});
+$("useCloneExample").onclick=()=>{
+    cloneTranscript.value=$("cloneExample").textContent;
+    cloneTranscript.dispatchEvent(new Event("input"));
+    cloneTranscript.focus();
+};
 function startVoiceClone(){
-    if(!reference)return showToast("请选择要上传的参考人声","warn","clone");
-    runAction("clone",{sampleId:reference.id,name:$("cloneVoiceName").value||"专属音色"});
+    const mode=$("cloneMethod").value, transcript=$("cloneTranscript").value.trim();
+    if(!reference)return showToast("请选择或录制参考人声","warn","clone");
+    if(mode==="local"&&!transcript){
+        $("cloneTextError").hidden=false;
+        cloneTranscript.setAttribute("aria-invalid","true");
+        cloneTranscript.focus();
+        return;
+    }
+    updateCloneForm(true);$("cloneProgress").textContent="正在准备音色…";
+    runAction("clone",{mode,transcript:mode==="local"?transcript:"",sampleId:reference.id,name:$("cloneVoiceName").value||"专属音色"})
+        .finally(()=>updateCloneForm());
 }
 function separateMusic(box){
     if(box.checked){box.checked=false;runAction("separate")}
-    else if(activeMedia?.separated){activeMedia.separated=false;activeMedia.bgm=null;bgm=null;setMusic()}
+    else if(activeMedia?.separated){activeMedia.separated=false;muteSource.checked=activeMedia.muteBeforeSeparation??false;activeMedia.bgm=null;bgm=null;setMusic();markDirty()}
 }
 function setMusic(){music.pause();if(bgm)music.src=bgm.proxy||bgm.url;else{music.removeAttribute("src");music.load()}music.loop=true;syncSound()}
 function drawPeaks(){
     const svg=$("audioWaveformSvg");svg.replaceChildren();
-    if(!track?.peaks?.length)return;
+    const empty=!activeMedia||!track?.peaks?.length;
+    $("audioWaveContainer").classList.toggle("wave-empty",empty);
+    if(empty)return;
     const path=document.createElementNS("http://www.w3.org/2000/svg","path");
     path.setAttribute("d",track.peaks.map((p,i)=>"M"+(400*i/track.peaks.length)+" "+(20-p*20)+"v"+(40*p)).join(" "));
     path.setAttribute("stroke","currentColor");svg.append(path);
@@ -374,33 +644,73 @@ function insertPause(id){
     const s=subtitles.find(x=>x.id===id);saveHistory();s.spoken=(s.spoken||s.text)+"[停顿]";editCue(id);
 }
 function insertPronunciation(id){editCue(id)}
-function panel(title){
-    const d=document.createElement("dialog");d.className="p-5 bg-studio-900 text-zinc-200 border border-white/10 rounded-xl shadow-2xl w-96 space-y-3";
-    const h=document.createElement("h2");h.className="text-sm font-semibold";h.textContent=title;d.append(h);
-    const field=(label,value,type="text")=>{
-        const l=document.createElement("label");l.className="block text-xs text-zinc-400";l.textContent=label;
-        const input=document.createElement("input");input.type=type;input.value=value;input.className=modelField.className;l.append(input);d.append(l);return input;
-    };
-    const button=(name,fn)=>{const b=document.createElement("button");b.textContent=name;b.type="button";b.className="px-3 py-1.5 rounded-lg bg-studio-800 text-xs hover:bg-blue-600";b.onclick=fn;d.append(b);return b};
-    document.body.append(d);d.onclose=()=>d.remove();d.showModal();return {d,field,button};
+function panel(title,icon){
+    const d=document.createElement("dialog");
+    d.className="studio-dialog";d.setAttribute("aria-label",title);
+    d.innerHTML='<header><i></i><h2></h2><button type="button" aria-label="关闭"><i data-lucide="x"></i></button></header><div class="dialog-body"></div><footer></footer>';
+    d.querySelector("header>i").dataset.lucide=icon;
+    d.querySelector("h2").textContent=title;
+    d.querySelector("header button").onclick=()=>d.close();
+    const body=d.querySelector(".dialog-body"),footer=d.querySelector("footer");
+    function field(caption,value,type="text",container=body){
+        const label=document.createElement("label");label.className="audit-field";label.textContent=caption;
+        const input=document.createElement(type==="textarea"?"textarea":"input");
+        if(type!=="textarea")input.type=type;
+        input.value=value;label.append(input);container.append(label);return input;
+    }
+    function button(name,fn){
+        const b=document.createElement("button");b.type="button";b.textContent=name;b.onclick=fn;
+        if(name==="取消")footer.prepend(b);else{b.className="dialog-primary";footer.append(b)}
+        return b;
+    }
+    d.addEventListener("close",()=>d.remove(),{once:true});
+    document.body.append(d);lucide.createIcons();d.showModal();return {d,body,field,button};
+}
+function studioConfirm({title,desc,okText="确认",danger=false}){
+    const {d,body,button}=panel(title,"triangle-alert");
+    const p=document.createElement("p");p.textContent=desc;body.append(p);
+    const cancel=button("取消",()=>d.close());
+    button(okText,()=>d.close("ok")).classList.toggle("dialog-danger",danger);
+    cancel.focus();
+    return new Promise(resolve=>d.addEventListener("close",()=>resolve(d.returnValue==="ok"),{once:true}));
 }
 function editCue(id){
     const s=subtitles.find(x=>x.id===id);if(!s)return;
-    const {d,field,button}=panel("编辑脚本片段");
-    const start=field("开始（秒）",s.start,"number"),end=field("结束（秒）",s.end,"number");
-    const spoken=field("发音文本 · [停顿] 表示半秒",s.spoken||s.text),note=field("画面注释",s.note||"");
-    const translation=field("英文字幕",s.en||"");
-    const select=$("voiceSelect").cloneNode(true);select.removeAttribute("id");select.removeAttribute("onchange");select.prepend(new Option("跟随全局音色",""));select.value=s.voice||"";d.append(select);
+    const {d,body,field,button}=panel("编辑脚本片段","captions");
+    const grid=document.createElement("div");grid.className="dialog-times";body.append(grid);
+    const start=field("开始（秒）",s.start,"number",grid),end=field("结束（秒）",s.end,"number",grid);
+    start.step=end.step="0.01";
+    const spoken=field("发音文本",s.spoken||s.text,"textarea");
+    const hint=document.createElement("small");hint.textContent="[停顿] 表示 0.5 秒";spoken.before(hint);
+    const note=field("画面注释",s.note||""),translation=field("英文字幕",s.en||"");
+    const select=$("voiceSelect").cloneNode(true);select.removeAttribute("id");select.removeAttribute("onchange");
+    select.prepend(new Option("跟随全局音色",""));select.value=s.voice||"";
+    const label=document.createElement("label");label.className="audit-field";label.textContent="单句专属音色";label.append(select);body.append(label);
     button("保存",()=>{if(!(+start.value>=0&&+end.value>+start.value&&+end.value<=TOTAL_DURATION+.1))return showToast("请检查时间范围","warn");
-        saveHistory();Object.assign(s,{start:+start.value,end:+end.value,spoken:spoken.value===s.text?"":spoken.value,note:note.value,en:translation.value,voice:select.value,voice_provider:ttsSelect.value===config.tts[0]?config.tts[1]:ttsSelect.value});subtitles.sort((a,b)=>a.start-b.start);refreshCues();d.close()});
+        saveHistory();Object.assign(s,{start:+start.value,end:+end.value,spoken:spoken.value===s.text?"":spoken.value,note:note.value,en:translation.value,voice:select.value,voice_provider:ttsSelect.value});subtitles.sort((a,b)=>a.start-b.start);refreshCues();d.close()});
     button("取消",()=>d.close());
 }
 function musicDialog(){
-    const {d,field,button}=panel("背景音乐");
-    const gain=field("音量（0–100）",Math.round(musicVolume*100),"number");gain.oninput=()=>{musicVolume=Math.max(0,Math.min(1,+gain.value/100));syncSound()};
-    const duckControl=field("旁白出现时压低背景音乐","","checkbox");duckControl.checked=duck;duckControl.onchange=()=>{duck=duckControl.checked;syncSound()};
-    button("选择音乐",async()=>{const item=await api().choose_audio("bgm");if(item){bgm=item;if(activeMedia)activeMedia.bgm=item;setMusic();showToast(item.name);d.close()}});
-    button("清除音乐",()=>{bgm=null;if(activeMedia)activeMedia.bgm=null;setMusic();d.close()});button("完成",()=>d.close());
+    const {d,body,button}=panel("背景音乐设置","music");
+    body.innerHTML='<div class="music-card"><i data-lucide="music-2"></i><strong></strong><button type="button">更换</button><button type="button">清除</button></div><label class="audit-field">背景音乐音量 <output></output><input type="range" min="0" max="100" class="studio-slider"></label><label class="music-switch">旁白出现时压低背景音乐<input type="checkbox" role="switch"></label>';
+    let chosen=bgm;
+    const card=body.querySelector(".music-card"),[choose,clear]=card.querySelectorAll("button");
+    const refresh=()=>{card.querySelector("strong").textContent=chosen?.name||"未选择背景音乐";clear.disabled=!chosen};
+    refresh();choose.onclick=async()=>{const item=await api().choose_audio("bgm");if(item){chosen=item;refresh()}};
+    clear.onclick=()=>{chosen=null;refresh()};
+    const gain=body.querySelector("[type=range]"),toggle=body.querySelector("[type=checkbox]");
+    gain.value=Math.round(musicVolume*100);toggle.checked=duck;
+    const originalVolume=musicVolume,originalDuck=duck;
+    gain.oninput=()=>{musicVolume=+gain.value/100;body.querySelector("output").textContent=gain.value+"%";syncSound()};
+    toggle.onchange=()=>{duck=toggle.checked;syncSound()};gain.oninput();
+    d.addEventListener("close",()=>{
+        if(d.returnValue!=="save"){musicVolume=originalVolume;duck=originalDuck;syncSound()}
+    },{once:true});
+    button("取消",()=>d.close());button("完成",()=>{
+        if(activeMedia?.separated && chosen?.id!==bgm?.id){activeMedia.separated=false;separation.checked=false;muteSource.checked=activeMedia.muteBeforeSeparation??false}
+        bgm=chosen;if(activeMedia)activeMedia.bgm=chosen;musicVolume=+gain.value/100;duck=toggle.checked;
+        setMusic();syncSound();markDirty();d.close("save");
+    });lucide.createIcons();
 }
 function playIcon(){const b=$("playPauseBtn");b.replaceChildren();const i=document.createElement("i");i.dataset.lucide=player.paused?"play":"pause";i.className="w-4 h-4 fill-current";b.append(i);lucide.createIcons();syncSound(true)}
 player.addEventListener("play",playIcon);player.addEventListener("pause",playIcon);
@@ -410,11 +720,12 @@ player.addEventListener("timeupdate",()=>{currentTime=player.currentTime;syncPla
     $("liveNote").textContent=subtitles.find(s=>currentTime>=s.start&&currentTime<s.end)?.note||"";
 });
 player.addEventListener("error",()=>{if(!activeMedia)return;if(!activeMedia.proxy&&!activeMedia.converting){activeMedia.converting=true;runAction("proxy")}else showToast("该素材的预览解码失败","warn")});
-const noteEl=document.createElement("span");noteEl.id="liveNote";noteEl.className="absolute top-10 left-3 text-xs text-white z-20";$("videoPlayerFrame").append(noteEl);
-noteSize.addEventListener("input",()=>noteEl.style.fontSize=Math.max(10,+noteSize.value*.36)+"px");
+const captionPlane=$("captionPlane");
+const noteEl=document.createElement("span");noteEl.id="liveNote";captionPlane.append(noteEl);
+noteSize.addEventListener("input",subtitlePlacement);
 function bindControlSettings(){
     for(const [select,field,callback] of [[visionSelect,visionKey,providerChanged],[ttsSelect,ttsKey,voiceOptions]]){
-        select.onchange=()=>{callback();changed()};
+        select.onchange=()=>{callback();if(select===visionSelect)rememberVision();changed()};
         field.onchange=()=>{if(field.value.trim())writeKey(select,field,field.value.trim())};
         field.onkeydown=e=>{if(e.key==="Enter")field.blur()};
         $(field===visionKey?"clearVisionKey":"clearTtsKey").onclick=()=>{field.value="";writeKey(select,field,"")};
@@ -422,37 +733,66 @@ function bindControlSettings(){
     document.querySelectorAll("#tabPanel-voice input,#voiceSelect").forEach(el=>el.addEventListener("change",()=>{
         if(![generate,muteSource,separation].includes(el))changed();else syncSound();
     }));
+    for(const el of [modelField,endpoint])el.addEventListener("change",rememberVision);
     for(const el of [modelField,endpoint,container,resolution,burn,backdrop,fontSize,noteSize])el.addEventListener("change",()=>dirty=true);
 }
-window.addEventListener("pywebviewready",async()=>{
+async function initializeWorkspace(){
     config=await api().bootstrap();config.savedKeys.forEach(p=>savedKeys.add(p));opts(visionSelect,Object.fromEntries(Object.keys(config.vision).map(x=>[x,x])));
-    opts(ttsSelect,Object.fromEntries(config.tts.map(x=>[x,x])));providerChanged();voiceOptions();
+    visionSelect.value=config.selectedVision;
+    opts(ttsSelect,Object.fromEntries(config.tts.map(x=>[x,x])));ttsSelect.value=config.edgeTts;providerChanged();voiceOptions();
     for(const [i,v] of ["1080p","2160p","720p"].entries())resolution.options[i].value=v;
     resolution.add(new Option("原始分辨率","原始"));container.options[0].value="MP4";container.options[1].value="MOV";
     bindControlSettings();defaultSettings=settings();renderLibrary();drawPeaks();updateRuler();refreshCues();
-    const dirButton=document.createElement("button");dirButton.className="text-xs text-blue-400";dirButton.textContent="选择导出目录";dirButton.onclick=async()=>{outputDir=await api().choose_directory();dirButton.title=outputDir};$("exportProgressWrap").before(dirButton);
+    $("browseExport").onclick=async()=>{
+        const chosen=await api().choose_directory();
+        if(chosen){outputDir=chosen;$("exportPath").value=chosen}
+    };
     
     $("startExportBtn").previousElementSibling.onclick=()=>{if(exportJob)api().cancel_job(exportJob);else closeExportModal()};
     $("projectTitle").parentElement.title="恢复自动保存的草稿";
     setInterval(()=>saveProject(true).catch(e=>showToast(e.message,"warn")),20000);
     document.addEventListener("change",e=>{if(activeMedia&&e.target.matches("input:not([type=password]),select"))markDirty()});
     wireScrubbing();document.body.dataset.ready="true";
-});
-
-
-function subtitlePlacement(){
-    const overlay=$("videoSubtitleOverlay");
-    overlay.style.left=position[0]*100+"%";
-    overlay.style.top=position[1]*100+"%";
-    overlay.style.bottom="auto";overlay.style.right="auto";
-    overlay.style.width="max-content";overlay.style.maxWidth="96%";
-    overlay.style.transform="translate(-50%,-100%)";
 }
+window.addEventListener("pywebviewready",async()=>{
+    try {
+        await initializeWorkspace();
+        await document.fonts.ready;
+        document.body.getBoundingClientRect();
+    } finally {
+        await api().show_workspace();
+    }
+}, {once:true});
+
+
+// ASS defines the type size by the font's full vertical metrics on a 1080-high canvas.
+const captionMetrics=document.createElement("canvas").getContext("2d");
+function assEmRatio(weight){
+    captionMetrics.font=weight+' 256px "Microsoft YaHei UI"';
+    const m=captionMetrics.measureText("字幕Ag");
+    return 256/(m.fontBoundingBoxAscent+m.fontBoundingBoxDescent);
+}
+const captionRatio=assEmRatio(400),noteRatio=assEmRatio(700);
+function subtitlePlacement(){
+    const boxW=player.clientWidth,boxH=player.clientHeight;
+    if(!boxW||!boxH)return;
+    const aspect=player.videoWidth&&player.videoHeight?player.videoWidth/player.videoHeight:boxW/boxH;
+    const w=Math.min(boxW,boxH*aspect),h=Math.min(boxH,boxW/aspect),scale=h/1080;
+    Object.assign(captionPlane.style,{left:(player.offsetLeft+(boxW-w)/2)+"px",top:(player.offsetTop+(boxH-h)/2)+"px",width:w+"px",height:h+"px"});
+    captionPlane.style.setProperty("--sub-em",fontSize.value*scale*captionRatio+"px");
+    captionPlane.style.setProperty("--sub-line",fontSize.value*scale+"px");
+    Object.assign(noteEl.style,{fontSize:noteSize.value*scale*noteRatio+"px",lineHeight:noteSize.value*scale+"px",left:(70/1920*100)+"%",top:(52/1080*100)+"%"});
+    const overlay=$("videoSubtitleOverlay");
+    overlay.style.left=position[0]*100+"%";overlay.style.top=position[1]*100+"%";
+}
+new ResizeObserver(subtitlePlacement).observe(player);
+player.addEventListener("loadedmetadata",subtitlePlacement);
+player.addEventListener("resize",subtitlePlacement);
 const overlay=$("videoSubtitleOverlay");
 overlay.addEventListener("pointerdown",e=>{if(activeMedia)overlay.setPointerCapture(e.pointerId)});
 overlay.addEventListener("pointermove",e=>{
     if(!overlay.hasPointerCapture(e.pointerId))return;
-    const r=$("videoPlayerFrame").getBoundingClientRect();
+    const r=captionPlane.getBoundingClientRect();
     position=[Math.max(.04,Math.min(.96,(e.clientX-r.left)/r.width)),Math.max(.1,Math.min(.96,(e.clientY-r.top)/r.height))];
     dirty=true;subtitlePlacement();
 });
@@ -475,11 +815,36 @@ function wireScrubbing(){
     }
 }
 
+function toggleCueSelection(id){
+    if(multiSelection.has(id))multiSelection.delete(id);else multiSelection.add(id);
+    renderSubtitles();
+}
+async function deleteSelectedCues(){
+    const selected=new Set(multiSelection),media=activeMedia;
+    if(!selected.size||!await studioConfirm({title:"删除选中字幕？",desc:"将从当前脚本中删除 "+selected.size+" 条字幕。",okText:"删除字幕",danger:true})||media!==activeMedia)return;
+    saveHistory();subtitles=subtitles.filter(s=>!selected.has(s.id));multiSelection.clear();refreshCues();
+}
 document.addEventListener("keydown",e=>{
-    if(e.key!=="Delete"||!multiSelection.size||e.target.matches("input,textarea,select"))return;
-    if(!confirm("删除选中的 "+multiSelection.size+" 条字幕？"))return;
-    saveHistory();subtitles=subtitles.filter(s=>!multiSelection.has(s.id));multiSelection.clear();refreshCues();
+    if(e.key!=="Delete"||!multiSelection.size||e.target.matches("input,textarea,select")||document.querySelector("dialog[open]"))return;
+    e.preventDefault();deleteSelectedCues();
 });
+const splitter=$("scriptSplitter"),scriptSection=$("scriptSection");
+function sizeScript(height){
+    const available=scriptSection.parentElement.clientHeight-$("timelineSection").offsetHeight-196;
+    const size=Math.max(140,Math.min(height,innerHeight*.6,available));
+    scriptSection.style.setProperty("--script-height",size+"px");
+    splitter.setAttribute("aria-valuenow",Math.round(size));updatePlayheadUI();
+}
+let splitOrigin=null;
+splitter.onpointerdown=e=>{
+    if(e.button!==0)return;
+    splitOrigin={y:e.clientY,height:scriptSection.offsetHeight};splitter.setPointerCapture(e.pointerId);
+};
+splitter.onpointermove=e=>{if(splitOrigin)sizeScript(splitOrigin.height+splitOrigin.y-e.clientY)};
+splitter.onlostpointercapture=()=>{splitOrigin=null;updatePlayheadUI()};
+splitter.onkeydown=e=>{if(["ArrowUp","ArrowDown"].includes(e.key)){e.preventDefault();sizeScript(scriptSection.offsetHeight+(e.key==="ArrowUp"?12:-12))}};
+window.addEventListener("resize",()=>{if(scriptSection.style.getPropertyValue("--script-height"))sizeScript(scriptSection.offsetHeight)});
+new ResizeObserver(updatePlayheadUI).observe($("timelineRuler"));
 
 music.addEventListener("error",()=>{
     if(!bgm||bgm.converting||bgm.proxy)return;
@@ -487,6 +852,7 @@ music.addEventListener("error",()=>{
 });
 
 window.setMaximizeButton = maximized => {
+    document.body.classList.toggle("window-maximized",maximized);
     const button = $("maximizeWindow");
     button.title = maximized ? "还原" : "最大化";
     button.setAttribute("aria-label", button.title);

@@ -13,11 +13,12 @@ import tempfile
 import threading
 import uuid
 import urllib.request
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import webview
+import local_clone
 import app as core
 from media_server import StudioServer
 
@@ -63,6 +64,10 @@ class Api:
         self._window = self._directory = None
         self._filename=""
         self._lock = threading.RLock()
+        self._microphone = None
+        self._mic_lock = threading.Lock()
+        self._reading_lock = threading.Lock()
+        self._reading_urls = {}
         self._closing = False
         self._dirty = False
         self._draft = core.tts_cache_root().parent / "自动保存.shenghua.json"
@@ -99,7 +104,18 @@ class Api:
             raise ValueError("不支持的媒体格式："+path.suffix)
         key=uuid.uuid4().hex
         self._media[key]=(path,kind)
-        return dict(id=key,name=path.name,url=self._server.register(path))
+        asset = dict(id=key,name=path.name,url=self._server.register(path))
+        if kind == "sample":
+            asset["duration"] = core.media_duration(FF, path)
+            from array import array
+            raw = subprocess.check_output([FF, "-v", "error", "-i", str(path), "-t", "30",
+                                           "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
+                                          creationflags=core.NO_CONSOLE)
+            samples = array("h", raw)
+            step = max(1, (len(samples)+47)//48)
+            asset["peaks"] = [max(abs(x) for x in samples[i:i+step])/32768
+                              for i in range(0, len(samples), step)]
+        return asset
 
     def _path(self,key,kind):
         item=self._media.get(key)
@@ -161,13 +177,44 @@ class Api:
 
     def bootstrap(self):
         saved = []
+        preferences = {}
+        selected = None
         if self._key_db.exists():
             with closing(sqlite3.connect(self._key_db)) as db:
-                saved = [row[0] for row in db.execute("SELECT provider FROM credentials")]
-        return dict(savedKeys=saved, vision=core.AI_PROVIDER_DEFAULTS,tts=list(core.TTS_PROVIDER_DEFAULTS),
+                tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if "credentials" in tables:
+                    saved = [row[0] for row in db.execute("SELECT provider FROM credentials")]
+                if "vision_preferences" in tables:
+                    for provider, model, base_url in db.execute(
+                        "SELECT provider, model, base_url FROM vision_preferences ORDER BY rowid DESC"
+                    ):
+                        if provider in core.AI_PROVIDER_DEFAULTS:
+                            preferences[provider] = {"model": model, "base_url": base_url}
+        configured = [p for p in core.AI_PROVIDER_DEFAULTS if p in saved]
+        configured.extend(p for p, d in core.AI_PROVIDER_DEFAULTS.items()
+                          if p not in configured and d["env"] and os.getenv(d["env"]))
+        for provider in preferences:
+            if provider in configured or not core.AI_PROVIDER_DEFAULTS[provider]["env"]:
+                selected = provider
+                break
+        selected = selected or next(iter(configured), next(iter(preferences), "本地离线"))
+        return dict(savedKeys=saved, selectedVision=selected, visionPreferences=preferences, vision=core.AI_PROVIDER_DEFAULTS,edgeTts=core.TTS_PROVIDER_EDGE,tts=list(core.TTS_PROVIDER_DEFAULTS),
                     voices={core.TTS_PROVIDER_EDGE:VOICE,core.TTS_PROVIDER_QWEN:{
                         **core.QWEN_TTS_VOICES,**{info["name"]:k for k,info in self._clones.items()}},
-                        core.TTS_PROVIDER_OPENAI:core.OPENAI_TTS_VOICES},draft=self._draft.exists())
+                        core.TTS_PROVIDER_OPENAI:core.OPENAI_TTS_VOICES,core.TTS_PROVIDER_CLONE:local_clone.voices(),core.TTS_PROVIDER_LOCAL:{"中文旁白 · 中英双语":"melo-zh-en"}},
+                    localTts=core.TTS_PROVIDER_LOCAL,cloneTts=core.TTS_PROVIDER_CLONE,cloudCloneTts=core.TTS_PROVIDER_QWEN,cloneInstalled=local_clone.installed(),draft=self._draft.exists())
+
+    def save_vision_preference(self, provider, model, base_url):
+        if provider not in core.AI_PROVIDER_DEFAULTS:
+            raise ValueError("未知的推理服务")
+        with self._lock, closing(sqlite3.connect(self._key_db)) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS vision_preferences("
+                       "provider TEXT UNIQUE, model TEXT NOT NULL, base_url TEXT NOT NULL)")
+            db.execute("INSERT OR REPLACE INTO vision_preferences VALUES (?, ?, ?)",
+                       (provider, model.strip(), base_url.strip()))
+
+    def show_workspace(self):
+        self._window.show()
 
     def set_key(self,provider,value):
         if provider not in {*core.AI_PROVIDER_DEFAULTS, core.TTS_PROVIDER_QWEN, core.TTS_PROVIDER_OPENAI}:
@@ -194,6 +241,8 @@ class Api:
         alternate={core.TTS_PROVIDER_QWEN:"Qwen API",core.TTS_PROVIDER_OPENAI:"OpenAI API"}.get(provider)
         if self._key_db.exists():
             with self._lock, closing(sqlite3.connect(self._key_db)) as db:
+                if not db.execute("SELECT 1 FROM sqlite_master WHERE name='credentials'").fetchone():
+                    return os.getenv(defaults["env"], "")
                 for name in (provider, alternate):
                     row = db.execute("SELECT secret FROM credentials WHERE provider = ?", (name,)).fetchone()
                     if row:
@@ -206,19 +255,79 @@ class Api:
         return core.AIProviderConfig(p,self._key(p,d) or ("local" if p=="本地视觉模型" else ""),
                                      s.get("base_url") or d["base_url"],s.get("model") or d["model"])
 
+    def chat(self, ai, history, question, script=""):
+        cfg = self._vision(ai)
+        if not cfg.enabled:
+            raise ValueError("请先在「AI 引擎」选择大模型服务并填写模型名称。")
+        question = question.strip()
+        if not question or len(question) > 4000:
+            raise ValueError("每条消息请输入 1 至 4000 个字符。")
+        messages = [{"role": "system", "content": "你是声画的配音助手。用用户的语言回答，可以协助改写旁白、解释操作、调整语气。用户附带的字幕是参考素材。只根据提供的信息回答，不声称看过视频或已经修改项目。如果给出可以直接替换字幕的成稿，每条候选单独占一行，以「字幕正文：」开头，随后只写最终台词，不加外层引号、编号或 Markdown。说明和版本标题另起一行。普通问答不要使用这个前缀。"}]
+        for turn in history[-12:]:
+            if turn.get("role") in ("user", "assistant") and isinstance(turn.get("content"), str):
+                messages.append({"role": turn["role"], "content": turn["content"][:4000]})
+        if script:
+            question = "当前脚本摘录：\n" + script[:6000] + "\n\n用户提问：\n" + question
+        messages.append({"role": "user", "content": question})
+        try:
+            return core.api_chat_completion(cfg, messages)
+        except RuntimeError as error:
+            detail = str(error)
+            if cfg.api_key and len(cfg.api_key) > 5:
+                detail = detail.replace(cfg.api_key, "••••")
+            raise ValueError(detail) from None
+
+    def prepare_chat_voice(self):
+        import offline_voice
+        offline_voice.prepare()
+
+    def read_chat_reply(self, text):
+        import offline_voice
+        text = text.strip()
+        if not text or len(text) > 4000:
+            raise ValueError("朗读支持 1 至 4000 个字符。")
+        with self._reading_lock:
+            if text not in self._reading_urls:
+                target = self._target(".wav")
+                offline_voice.synthesize(text, target)
+                self._reading_urls[text] = self._server.register(target)
+            return self._reading_urls[text]
+
     def _providers(self,s):
-        p=s["provider"]
-        auto=p==core.TTS_PROVIDER_AUTO
-        configs=[]
-        for provider in ([core.TTS_PROVIDER_EDGE,core.TTS_PROVIDER_QWEN,core.TTS_PROVIDER_OPENAI] if auto else [p]):
-            defaults=core.TTS_PROVIDER_DEFAULTS[provider]
-            key=self._key(provider,defaults)
-            if auto and provider!=core.TTS_PROVIDER_EDGE and not key:
-                continue
-            voice=s["voice"] if not auto or provider==core.TTS_PROVIDER_EDGE else ("Ethan" if provider==core.TTS_PROVIDER_QWEN else "cedar")
-            clone=self._clones.get(voice,{})
-            configs.append(core.TTSProviderConfig(provider,voice,key,clone.get("base",defaults["base_url"]),clone.get("model",defaults["model"])))
-        return configs
+        provider = s.get("provider") or core.TTS_PROVIDER_EDGE
+        if provider == core.TTS_PROVIDER_AUTO:  # Older project files
+            provider = core.TTS_PROVIDER_EDGE
+        defaults = core.TTS_PROVIDER_DEFAULTS[provider]
+        voice = s.get("voice") or ""
+        if provider == core.TTS_PROVIDER_CLONE:
+            if not local_clone.profile_dir(voice).is_dir():
+                raise ValueError("请先创建或选择本机已有的克隆音色。")
+        elif provider == core.TTS_PROVIDER_LOCAL:
+            voice = "melo-zh-en"
+        elif provider == core.TTS_PROVIDER_EDGE:
+            voice = voice or core.MALE_VOICE
+        else:
+            clone = self._clones.get(voice, {}) if provider == core.TTS_PROVIDER_QWEN else {}
+            return [core.TTSProviderConfig(provider, voice, self._key(provider, defaults),
+                                           clone.get("base", defaults["base_url"]),
+                                           clone.get("model", defaults["model"]))]
+        return [core.TTSProviderConfig(provider, voice, model=defaults["model"])]
+
+    def _spoken_cues(self, rows, studio):
+        cues = cues_from(rows)
+        entries = studio.get("pronunciations", {})
+        if entries:
+            words = sorted((word for word in entries if word and entries[word]), key=len, reverse=True)
+            if words:
+                pattern = re.compile("|".join(map(re.escape, words)))
+                cues = [c if c.spoken else replace(c, spoken=pattern.sub(lambda m: entries[m.group()], c.text)) for c in cues]
+        return cues
+
+    def cue_plan(self, data):
+        configs = self._providers(data["tts"])
+        tts = data["tts"]
+        return [core.cue_is_cached(c, configs, tts["rate"], tts["volume"], tts["pitch"])
+                for c in self._spoken_cues(data["rows"], data["studio"])]
 
     def import_videos(self,token):
         files=self._dialog(webview.FileDialog.OPEN,VIDEO,True)
@@ -229,6 +338,81 @@ class Api:
             raise ValueError("不支持的音频类型")
         paths=self._dialog(webview.FileDialog.OPEN,AUDIO)
         return self._asset(paths[0],kind) if paths else None
+
+    def microphone_devices(self):
+        import sounddevice as sd
+        host = sd.query_hostapis(sd.default.hostapi)
+        return [{"id": i, "name": sd.query_devices(i)["name"]} for i in host["devices"]
+                if sd.query_devices(i)["max_input_channels"] > 0]
+
+    def start_microphone(self, device=None):
+        import sounddevice as sd
+        with self._mic_lock:
+            if self._microphone is not None:
+                raise ValueError("已有录音正在进行。")
+            stream = None
+            try:
+                info = sd.query_devices(device, "input")
+                rate = int(info["default_samplerate"])
+                audio = bytearray()
+                limit = rate * 30 * 2
+                def capture(data, frames, timestamp, status):
+                    audio.extend(bytes(data)[:limit-len(audio)])
+                    if len(audio) >= limit:
+                        raise sd.CallbackStop
+                stream = sd.RawInputStream(device=device, samplerate=rate, channels=1,
+                                           dtype="int16", callback=capture)
+                stream.start()
+                self._microphone = (stream, audio, rate)
+                return info["name"]
+            except Exception as exc:
+                if stream is not None:
+                    stream.close()
+                raise ValueError("无法打开麦克风。请检查所选输入设备，以及 Windows 隐私设置中的桌面应用麦克风权限。") from exc
+
+    def microphone_level(self):
+        from array import array
+        with self._mic_lock:
+            if not self._microphone:
+                return 0
+            block = self._microphone[1][-4096:]
+        return min(1, max((abs(n) for n in array("h", block)), default=0)/32768)
+
+    def sample_preview(self, sample_id):
+        path = self._path(sample_id, "sample")
+        wav = self._target(".wav")
+        core.run([FF, "-y", "-i", str(path), "-t", "30", "-vn", "-ar", "24000", "-ac", "1", str(wav)])
+        return self._server.register(wav)
+
+    def finish_microphone(self, discard=False):
+        import wave
+        from array import array
+        with self._mic_lock:
+            session = self._microphone
+            if session is None:
+                return None
+            stream, audio, rate = session
+            try:
+                stream.abort()
+            finally:
+                try:
+                    stream.close()
+                finally:
+                    self._microphone = None
+        if discard:
+            return None
+        duration = len(audio) / (rate * 2)
+        if duration < 2:
+            raise ValueError("录音不足 2 秒，请重新录制并说出参考原文。")
+        if max((abs(v) for v in array("h", audio)), default=0) < 12:
+            raise ValueError("未检测到有效声音，请确认麦克风已解除静音，或切换输入设备。")
+        wav = self._target(".wav")
+        with wave.open(str(wav), "wb") as out:
+            out.setparams((1, 2, rate, 0, "NONE", ""))
+            out.writeframes(audio)
+        asset = self._asset(wav, "sample")
+        asset["name"] = f"麦克风录音 · {duration:.1f} 秒"
+        return asset
 
     def choose_directory(self):
         paths=self._dialog(webview.FileDialog.FOLDER)
@@ -262,6 +446,7 @@ class Api:
                  **{k:data[k] for k in ("tts","ai","audio","subtitles","studio")})
         out["media_music"]={str(self._path(i,"video")):{"path":str(self._path(m["bgm"],"bgm")),"separated":bool(m.get("separated"))} for i,m in data.get("musicByMedia",{}).items() if m.get("bgm")}
         out["ai"]={k:out["ai"].get(k,"") for k in ("provider","model","base_url")}
+        out["tts"]={k:v for k,v in out["tts"].items() if k in ("provider","voice","rate","volume","pitch")}
         target=self._draft if draft else next(iter(self._dialog(webview.FileDialog.SAVE,PROJECT,name="声画.shenghua.json")),None)
         if target:
             with self._lock:
@@ -300,7 +485,7 @@ class Api:
         def work(folder,progress,cancel):
             video=self._path(data["mediaId"],"video") if data.get("mediaId") else None
             rows=data.get("rows",[])
-            cues=cues_from(rows)
+            cues=self._spoken_cues(rows,data.get("studio",{}))
             if kind=="music_proxy":
                 wav=self._target(".wav")
                 core.run([FF,"-i",str(self._path(data["bgm"],"bgm")),"-vn","-ac","2","-ar","48000",str(wav)])
@@ -317,7 +502,7 @@ class Api:
                     core.api_chat_completion(cfg,[{"role":"user","content":"回复 OK"}])
                     return "连接成功"
                 if kind=="captions":
-                    return [asdict(c) for c in core.generate_visual_caption_cues(video,cfg,progress)]
+                    return [asdict(c) for c in core.generate_visual_caption_cues(video,cfg,progress,rate=data.get("tts",{}).get("rate","+0%"))]
                 result=[]
                 for start in range(0,len(rows),24):
                     progress("正在处理脚本",100*start/len(rows))
@@ -337,30 +522,43 @@ class Api:
                 core.strip_subtitle_streams(FF,video,path)
                 return self._video(path)
             if kind=="separate":
-                executable=shutil.which("demucs")
-                if not executable:
-                    raise ValueError("人声分离需要可执行的 demucs 命令。")
                 if not core.media_has_audio(FF,video):
                     raise ValueError("原视频无音轨，无需分离。")
                 wav=folder/"source.wav"
                 core.run([FF,"-i",str(video),"-vn","-ac","2","-ar","44100",str(wav)])
-                core.run([executable,"--two-stems","vocals","-n","htdemucs","-o",str(folder),str(wav)])
+                from source_separation import extract_accompaniment
+                accompaniment = folder / "accompaniment.wav"
+                extract_accompaniment(wav, accompaniment, progress)
                 target=next(iter(self._dialog(webview.FileDialog.SAVE,("音频 (*.wav)",),name=video.stem+"_伴奏.wav")),None)
                 if not target:
                     raise core.RenderCancelled()
-                shutil.copyfile(folder/"htdemucs/source/no_vocals.wav",target)
+                if target.resolve() == video.resolve():
+                    raise ValueError("请选择与原视频不同的输出文件。")
+                shutil.copyfile(accompaniment,target)
                 return self._asset(target,"bgm")
             if kind=="clone":
+                if data.get("mode")=="local":
+                    text=data.get("transcript","").strip()
+                    if not text:
+                        raise ValueError("请输入录音原文。")
+                    wav=folder/"reference.wav"
+                    core.run([FF,"-y","-i",str(self._path(data["sampleId"],"sample")),"-t","31","-ac","1","-ar","24000","-c:a","pcm_s16le",str(wav)])
+                    local_clone.reference(wav)
+                    local_clone.install(progress)
+                    voice,label=local_clone.save_profile(wav,text,data["name"])
+                    return dict(voice=voice,name=label,provider=core.TTS_PROVIDER_CLONE)
+                if data.get("mode")!="cloud":
+                    raise ValueError("请选择克隆方式。")
                 return self._clone(data,folder)
             tts=data["tts"]
-            configs=self._providers(tts)
+            configs=self._providers(tts) if kind!="export" or (cues and data["audio"]["generate_voiceover"]) else []
             args=dict(rate=tts["rate"],volume=tts["volume"],pitch=tts["pitch"])
-            if kind in ("preview","track"):
+            if kind in ("preview","retake","track"):
                 if not cues:
                     raise ValueError("请先添加脚本。")
-                paths=asyncio.run(core.synthesize_cues(cues,tts["voice"],folder,FF,allow_overflow=kind=="preview" or data["studio"]["natural"],providers=configs,progress=progress,cancelled=cancel.is_set,**args))
+                paths=asyncio.run(core.synthesize_cues(cues,tts["voice"],folder,FF,allow_overflow=kind=="preview" or data["studio"]["natural"],providers=configs,progress=progress,cancelled=cancel.is_set,force=kind=="retake",**args))
                 target=self._target(".mp3")
-                if kind=="preview":
+                if kind in ("preview","retake"):
                     shutil.copyfile(paths[0],target)
                 else:
                     core.build_tts_audio(FF,core.media_duration(FF,video),cues,paths,target,sequentialize=data["studio"]["natural"])
@@ -377,7 +575,7 @@ class Api:
                 options=data["studio"]
                 audio,styles=data["audio"],data["subtitles"]
                 notes=[core.Cue(c.start,c.end,r["note"]) for c,r in zip(cues,rows) if r.get("note")]
-                return str(core.render(video,cues,notes,target,progress,subtitle_size=styles["size"],annotation_size=styles["annotation_size"],subtitle_position=tuple(styles.get("position",[.5,.92])),burn_subtitles=styles["burn"],mute_original_audio=audio["mute_original"],background_music=self._path(data["bgm"],"bgm") if data.get("bgm") else None,background_volume=audio["background_volume"],progress_percent=lambda v:progress("",v*100),voice_id=tts["voice"],tts_rate=args["rate"],tts_volume=args["volume"],tts_pitch=args["pitch"],tts_providers=configs,generate_voiceover=audio["generate_voiceover"],cancelled=cancel.is_set,resolution=options["resolution"],natural=options["natural"],duck=options["duck"],backdrop=options["backdrop"]))
+                return str(core.render(video,cues,notes,target,progress,subtitle_size=styles["size"],annotation_size=styles["annotation_size"],subtitle_position=tuple(styles.get("position",[.5,.92])),burn_subtitles=styles["burn"],mute_original_audio=audio["mute_original"],separated_music=bool(data.get("separated") and data.get("bgm")),background_music=self._path(data["bgm"],"bgm") if data.get("bgm") else None,background_volume=audio["background_volume"],progress_percent=lambda v:progress("",v*100),voice_id=tts["voice"],tts_rate=args["rate"],tts_volume=args["volume"],tts_pitch=args["pitch"],tts_providers=configs,generate_voiceover=audio["generate_voiceover"],cancelled=cancel.is_set,resolution=options["resolution"],natural=options["natural"],duck=options["duck"],backdrop=options["backdrop"]))
             raise ValueError("未知任务")
         if kind=="export":
             ext=".mov" if data["studio"]["container"]=="MOV" else ".mp4"
@@ -416,14 +614,14 @@ class Api:
         with self._lock:
             self._clones[voice]={"name":data["name"].strip()+" · "+voice[-6:],"model":model,"base":base}
             atomic_json(self._voices,self._clones)
-        return dict(voice=voice,name=self._clones[voice]["name"])
+        return dict(voice=voice,name=self._clones[voice]["name"],provider=core.TTS_PROVIDER_QWEN)
 
 
 def main():
     with tempfile.TemporaryDirectory(prefix="shenghua-web-",ignore_cleanup_errors=True) as folder:
         server=StudioServer(core.resource_path("."))
         api=Api(server,folder)
-        win=webview.create_window("声画 · AI 视频配音工作台",server.base+"index.html",js_api=api,frameless=True,easy_drag=False,width=1480,height=900,min_size=(1080,680),background_color="#09090b")
+        win=webview.create_window("声画 · AI 视频配音工作台",server.base+"index.html",js_api=api,hidden=True,frameless=True,easy_drag=False,width=1480,height=900,min_size=(1080,680),background_color="#09090b")
         api._window=win
         def sync_window_button():
             maximized = str(win.native.WindowState) == "Maximized"
@@ -440,6 +638,20 @@ def main():
                     api._job("drop",uuid.uuid4().hex,lambda *_:[api._video(p) for p in paths])
             zone.on("dragover",DOMEventHandler(lambda _:None,prevent_default=True))
             zone.on("drop",DOMEventHandler(dropped,prevent_default=True,stop_propagation=True))
+            sample_zone = win.dom.get_element("#cloneDrop")
+            def dropped_sample(event):
+                files = event.get("dataTransfer", {}).get("files", [])
+                paths = [f["pywebviewFullPath"] for f in files if f.get("pywebviewFullPath")]
+                if len(paths) != 1:
+                    api._event(dict(kind="sampleDrop",status="error",message="请每次拖入一个参考音频文件。"))
+                    return
+                try:
+                    asset = api._asset(paths[0], "sample")
+                    api._event(dict(kind="sampleDrop",status="done",result=asset))
+                except Exception as exc:
+                    api._event(dict(kind="sampleDrop",status="error",message=str(exc)))
+            sample_zone.on("dragover",DOMEventHandler(lambda _:None,prevent_default=True))
+            sample_zone.on("drop",DOMEventHandler(dropped_sample,prevent_default=True,stop_propagation=True))
         win.events.loaded += enable_drop
         try:
             webview.start(gui="edgechromium",localization={"global.quitConfirmation":"当前有编辑内容或后台任务，确定退出声画？"})
@@ -447,7 +659,10 @@ def main():
             api._closing=True
             for event in list(api._jobs.values()):
                 event.set()
-            server.close()
+            try:
+                api.finish_microphone(discard=True)
+            finally:
+                server.close()
 
 
 if __name__=="__main__":

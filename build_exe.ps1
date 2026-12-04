@@ -3,6 +3,9 @@ $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $projectRoot
 $artifactVersion = '0.5.0-webview'
 
+python tools/prepare_tts_model.py
+if ($LASTEXITCODE -ne 0) { throw "Offline voice model preparation failed" }
+
 python -m PyInstaller --noconfirm --workpath build/webview --distpath dist/webview ShengHua.spec
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }
 
@@ -11,9 +14,10 @@ $releaseRoot = Join-Path $projectRoot 'release'
 $licenseTarget = Join-Path $packageRoot 'licenses'
 New-Item -ItemType Directory -Force -Path $packageRoot, $licenseTarget, $releaseRoot | Out-Null
 Copy-Item '.\dist\webview\ShengHua.exe' $packageRoot
-Copy-Item '.\README.md', '.\THIRD_PARTY_NOTICES.md' $packageRoot
+Copy-Item '.\LICENSE', '.\README.md', '.\THIRD_PARTY_NOTICES.md' $packageRoot
 Copy-Item '.\packaging\licenses\*' $licenseTarget -Force
 
+Copy-Item 'build/melo-zh-en/LICENSE' (Join-Path $licenseTarget 'MeloTTS-LICENSE.txt')
 $edgeLicense = python -c "import importlib.metadata as m; print(m.distribution('edge-tts').locate_file('edge_tts-7.3.1.dist-info/licenses/LICENSE'))"
 if (-not (Test-Path -LiteralPath $edgeLicense)) { throw 'edge-tts license file was not found.' }
 Copy-Item -LiteralPath $edgeLicense -Destination (Join-Path $licenseTarget 'edge-tts-LICENSE.txt')

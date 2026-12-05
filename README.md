@@ -4,7 +4,7 @@
 
 ## Windows 分享版
 
-从 [GitHub Releases](https://github.com/bikini-patrick/ShengHua-Studio/releases/latest) 下载 Windows x64 压缩包，全部解压后双击 `OffVox.exe`。运行需要 Microsoft Edge WebView2 Runtime，云端功能需在本机配置相应服务。
+从 [GitHub Releases](https://github.com/bikini-patrick/OffVox/releases/latest) 下载 Windows x64 压缩包，全部解压后双击 `OffVox.exe`。运行需要 Microsoft Edge WebView2 Runtime，云端功能需在本机配置相应服务。
 
 ## 从源码启动
 

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-声画 · AI 视频配音工作台 (纯 Python Tkinter / ttk 现代暗色重构版)
+画外声 · AI 视频配音工作台 (纯 Python Tkinter / ttk 现代暗色重构版)
 特性：
 1. 统一碳黑/曜石灰专业剪辑配色，彻底消除原生 ttk 刺眼白边与深蓝断层
 2. 使用 tk.Canvas 自绘现代组件：圆角按钮、分段胶囊标签页(替代 Notebook)、细长滑块、开关、暗色悬浮气泡(Tooltip)
@@ -288,7 +288,7 @@ class SegmentedTabs(tk.Frame):
 class ShenghuaApp(BaseTk):
     def __init__(self):
         super().__init__()
-        self.title("声画 · AI 视频配音工作台")
+        self.title("画外声 · AI 视频配音工作台")
         self.geometry("1380x820")
         self.minsize(1160, 700)
         self.configure(bg=COLORS["bg_base"])
@@ -409,7 +409,7 @@ class ShenghuaApp(BaseTk):
         title_box = tk.Frame(left, bg=COLORS["bg_panel"])
         title_box.pack(side="left", padx=(8, 12))
         tk.Label(
-            title_box, text="声画  PRO", bg=COLORS["bg_panel"], fg=COLORS["text_main"],
+            title_box, text="画外声  OffVox", bg=COLORS["bg_panel"], fg=COLORS["text_main"],
             font=(FONT_FAMILY, 10, "bold")
         ).pack(anchor="w")
         tk.Label(

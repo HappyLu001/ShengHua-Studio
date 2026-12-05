@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(0, 4, 0, 0),
-    prodvers=(0, 4, 0, 0),
+    filevers=(1, 2, 7, 0),
+    prodvers=(1, 2, 7, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -14,13 +14,13 @@ VSVersionInfo(
       StringTable(
         '080404B0',
         [
-          StringStruct('CompanyName', 'ShengHua'),
-          StringStruct('FileDescription', '声画 · 视频配音工具'),
-          StringStruct('FileVersion', '0.4.0-beta'),
-          StringStruct('InternalName', 'ShengHua'),
-          StringStruct('OriginalFilename', 'ShengHua.exe'),
-          StringStruct('ProductName', '声画 · 视频配音工具'),
-          StringStruct('ProductVersion', '0.4.0-beta'),
+          StringStruct('CompanyName', 'OffVox'),
+          StringStruct('FileDescription', '画外声 · AI 视频配音工作台'),
+          StringStruct('FileVersion', '1.2.7'),
+          StringStruct('InternalName', 'OffVox'),
+          StringStruct('OriginalFilename', 'OffVox.exe'),
+          StringStruct('ProductName', '画外声 · AI 视频配音工作台'),
+          StringStruct('ProductVersion', '1.2.7'),
         ],
       )
     ]),

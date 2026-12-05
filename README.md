@@ -1,10 +1,10 @@
-# 声画 · AI 视频配音工作台
+# 画外声 · AI 视频配音工作台
 
-声画是一款 Windows 桌面工具，适合为无声录屏、操作教程和演示视频制作字幕与旁白。支持视频输入的千问模型可接收压缩后的无声视频，其他接入使用关键帧生成带时间轴的旁白。你可以逐句修改、试听完整配音，再导出成片。已有字幕的素材也可以直接从 SRT 或 ASS 开始编辑。
+画外声是一款 Windows 桌面工具，适合为无声录屏、操作教程和演示视频制作字幕与旁白。支持视频输入的千问模型可接收压缩后的无声视频，其他接入使用关键帧生成带时间轴的旁白。你可以逐句修改、试听完整配音，再导出成片。已有字幕的素材也可以直接从 SRT 或 ASS 开始编辑。
 
 ## Windows 分享版
 
-从 [GitHub Releases](https://github.com/HappyLu001/ShengHua-Studio/releases/latest) 下载 Windows x64 压缩包，全部解压后双击 `ShengHua.exe`。运行需要 Microsoft Edge WebView2 Runtime，云端功能需在本机配置相应服务。
+从 [GitHub Releases](https://github.com/bikini-patrick/ShengHua-Studio/releases/latest) 下载 Windows x64 压缩包，全部解压后双击 `OffVox.exe`。运行需要 Microsoft Edge WebView2 Runtime，云端功能需在本机配置相应服务。
 
 ## 从源码启动
 
@@ -22,7 +22,7 @@ py -3.12 -m venv .venv
 1. 将视频拖入左侧媒体库。在「AI 引擎」中选择服务，确认服务地址和模型支持图像输入，点击「AI 生成内容字幕」。使用已有台词时，点击「导入字幕」并选择字幕文件。
 2. 在「字幕与配音脚本」中校对画面描述和时间。双击片段可修改读音、译文或注释，也可在读法中插入 `[停顿]`。
 3. 在「配音音色」中选好声音，点击「一键合成配音」。生成后用播放控件试听全片，使用 A/B 切换原声和混音。
-4. 点击「导出视频」，按需选择字幕烧录、是否保留原声、分辨率和格式。支持 MP4/H.264 和 MOV/ProRes。下次需要继续编辑时，可保存为 `.shenghua.json` 项目。
+4. 点击「导出视频」，按需选择字幕烧录、是否保留原声、分辨率和格式。支持 MP4/H.264 和 MOV/ProRes。下次需要继续编辑时，可保存为 `.offvox.json` 项目（支持打开旧版 `.shenghua.json`）。
 
 ## 配音编辑与音频处理
 
@@ -58,12 +58,12 @@ python -m unittest discover -s tests -q
 .\build_exe.ps1
 ```
 
-构建完成后，可从 `dist/webview/ShengHua.exe` 启动客户端。`release/` 下生成包含程序和第三方声明的 Windows 压缩包及 SHA-256 校验文件。桌面入口在 `desktop_app.py`，字幕和配音处理在 `app.py`，界面由 `shenghua_studio_redesign.html` 与 `web/` 提供。
+构建完成后，可从 `dist/webview/OffVox.exe` 启动客户端。`release/` 下生成包含程序和第三方声明的 Windows 压缩包及 SHA-256 校验文件。桌面入口在 `desktop_app.py`，字幕和配音处理在 `app.py`，界面由 `shenghua_studio_redesign.html` 与 `web/` 提供。
 
 ## 许可证
 
-声画项目的自有源码采用 **Mozilla Public License 2.0（MPL-2.0）**，完整条款见 [LICENSE](LICENSE)。
+画外声项目的自有源码采用 **Mozilla Public License 2.0（MPL-2.0）**，完整条款见 [LICENSE](LICENSE)。
 
-你可以使用、修改和商用声画。分发客户端或其修改版时，须让接收者能够取得该版本中受 MPL 保护的文件源码（含修改），并告知获取方式。独立新增且不含受保护代码的文件可以采用其他许可证。
+你可以使用、修改和商用画外声。分发客户端或其修改版时，须让接收者能够取得该版本中受 MPL 保护的文件源码（含修改），并告知获取方式。独立新增且不含受保护代码的文件可以采用其他许可证。
 
 第三方组件的来源及许可见 [第三方组件声明](THIRD_PARTY_NOTICES.md) 和 [随附许可证](packaging/licenses/)。

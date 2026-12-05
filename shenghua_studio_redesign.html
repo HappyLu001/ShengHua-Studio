@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>声画 · AI 视频配音工作台</title>
+    <title>画外声 · AI 视频配音工作台</title>
     <meta name="referrer" content="no-referrer">
     <link rel="stylesheet" href="web/studio.css">
     <link rel="stylesheet" href="web/chat.css">
@@ -317,7 +317,7 @@
         .brand-pro-badge {
             display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;
             height:16px;line-height:1;padding:0 5px;font-size:9px;font-weight:700;letter-spacing:.06em;
-            text-transform:uppercase;border-radius:5px;flex-shrink:0;background:rgba(59,130,246,.14);
+            text-transform:none;border-radius:5px;flex-shrink:0;background:rgba(59,130,246,.14);
             color:#60a5fa;border:1px solid rgba(59,130,246,.22);
         }
         html[data-theme="light"] .brand-pro-badge {
@@ -368,8 +368,8 @@
                 </div>
                 <div class="leading-tight">
                     <div class="brand-title-row text-sm font-bold tracking-tight text-white flex items-center gap-1.5">
-                        声画
-                        <span class="brand-pro-badge">PRO</span>
+                        画外声
+                        <span class="brand-pro-badge">OffVox</span>
                     </div>
                     <div class="text-[10px] text-zinc-500 hidden sm:block">AI 视频配音工作台</div>
                 </div>
@@ -1026,7 +1026,7 @@
                     <button id="fileTab" aria-pressed="false"><i data-lucide="upload"></i>上传音频文件</button></div></div>
                 <div id="micPane"><div class="vc-line"><select id="cloneMic" aria-label="麦克风输入设备"><option value="">系统默认麦克风</option></select><output id="micClock">00:00.0</output></div>
                     <div class="vc-line vc-recordline"><button id="cloneRecord">开始录制参考音</button><div id="micWave"><span>朗读下方示范台词，建议 5~15 秒</span><canvas width="240" height="28" hidden></canvas></div></div>
-                    <div class="vc-prompt"><div><b>推荐照读</b> <span id="cloneExample">欢迎使用声画，今天我来介绍怎样制作一段清晰自然的视频旁白。</span></div><button id="nextExample">换一句</button></div></div>
+                    <div class="vc-prompt"><div><b>推荐照读</b> <span id="cloneExample">欢迎使用画外声，今天我来介绍怎样制作一段清晰自然的视频旁白。</span></div><button id="nextExample">换一句</button></div></div>
                 <button id="cloneDrop" hidden><i data-lucide="file-audio"></i><strong>点击选择或拖拽参考人声音频到这里</strong><small>WAV · MP3 · M4A，建议使用无背景音乐的干声</small></button>
                 <div id="sampleCard" class="vc-line" hidden><button id="samplePlay" aria-label="播放参考音频"><i data-lucide="play"></i></button>
                     <div class="vc-sample-info"><div class="vc-line"><strong id="sampleCaption"></strong><small id="sampleGrade"></small></div><small><span id="sampleDuration"></span> · 已选作参考人声</small></div>

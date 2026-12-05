@@ -179,7 +179,7 @@ class WebStudioTests(unittest.TestCase):
         if not local_clone.installed():
             self.skipTest("Optional ZipVoice model is not installed")
         model=local_clone.model_dir()
-        text="你好，欢迎使用声画。现在我们来录制一段清晰自然的中文旁白。"
+        text="你好，欢迎使用画外声。现在我们来录制一段清晰自然的中文旁白。"
         wav=self.root/"reference.wav"
         offline_voice.synthesize(text,wav)
         sample=self.api._asset(wav,"sample")
@@ -203,14 +203,16 @@ class WebStudioTests(unittest.TestCase):
         source=self.root/"clip.mp4"
         source.write_bytes(b"fixture")
         asset=self.api._asset(source,"video")
-        path=self.root/"studio.shenghua.json"
+        path=self.root/"studio.offvox.json"
         data={"active":asset["id"],"media":{asset["id"]:[{"start":0,"end":1,"text":"片段"}]},
               "ai":{"provider":"Qwen API","api_key":"never-persist-this"},"tts":{"provider":app.TTS_PROVIDER_LOCAL,"local_model":"omnivoice","local_voice":"guide",
               "local_url":"http://localhost:3900/v1","api_key":"never-persist-this"},"studio":{"pronunciations":{"UI":"优艾"}},"audio":{},"subtitles":{}}
         with patch.object(self.api,"_dialog",return_value=[path]),patch.object(app,"media_duration",return_value=2),patch.object(app,"media_has_audio",return_value=False):
             self.api.save_project(data)
             self.assertNotIn("never-persist-this",path.read_text(encoding="utf8"))
-            self.api.open_project("open")
+            legacy=path.rename(self.root/"legacy.shenghua.json")
+            with patch.object(self.api,"_dialog",return_value=[legacy]):
+                self.api.open_project("open")
             self.assertTrue(self.window.finished.wait(5))
             result=self.window.events[-1]["result"]
             self.assertEqual(result["media"][0]["cues"],data["media"][asset["id"]])

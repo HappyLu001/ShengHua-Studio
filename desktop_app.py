@@ -25,7 +25,8 @@ from media_server import StudioServer
 FF = core.imageio_ffmpeg.get_ffmpeg_exe()
 VIDEO = ("视频 (*.mp4;*.mov;*.mkv;*.avi;*.webm;*.m4v)",)
 AUDIO = ("音频 (*.wav;*.mp3;*.m4a;*.aac;*.flac;*.ogg;*.wma)",)
-PROJECT = ("声画项目 (*.json)",)
+PROJECT_SAVE = ("画外声项目 (*.offvox.json)",)
+PROJECT_OPEN = ("画外声项目 (*.offvox.json;*.shenghua.json)", "JSON 文件 (*.json)")
 VOICE = {"云希 · 男声":core.MALE_VOICE, "晓晓 · 女声":core.FEMALE_VOICE,
          "云扬 · 男声":"zh-CN-YunyangNeural", "晓伊 · 女声":"zh-CN-XiaoyiNeural"}
 
@@ -297,7 +298,7 @@ class Api:
         question = question.strip()
         if not question or len(question) > 4000:
             raise ValueError("每条消息请输入 1 至 4000 个字符。")
-        messages = [{"role": "system", "content": "你是声画的配音助手。用用户的语言回答，可以协助改写旁白、解释操作、调整语气。用户附带的字幕是参考素材。只根据提供的信息回答，不声称看过视频或已经修改项目。如果给出可以直接替换字幕的成稿，每条候选单独占一行，以「字幕正文：」开头，随后只写最终台词，不加外层引号、编号或 Markdown。说明和版本标题另起一行。普通问答不要使用这个前缀。"}]
+        messages = [{"role": "system", "content": "你是画外声的配音助手。用用户的语言回答，可以协助改写旁白、解释操作、调整语气。用户附带的字幕是参考素材。只根据提供的信息回答，不声称看过视频或已经修改项目。如果给出可以直接替换字幕的成稿，每条候选单独占一行，以「字幕正文：」开头，随后只写最终台词，不加外层引号、编号或 Markdown。说明和版本标题另起一行。普通问答不要使用这个前缀。"}]
         for turn in history[-12:]:
             if turn.get("role") in ("user", "assistant") and isinstance(turn.get("content"), str):
                 messages.append({"role": turn["role"], "content": turn["content"][:4000]})
@@ -468,7 +469,7 @@ class Api:
                     core.run([FF,"-i",str(source),str(target)])
                     source=target
                 return [asdict(c) for c in core.parse_srt(source)]
-        paths=self._dialog(webview.FileDialog.SAVE,("字幕 (*.srt)",),name="字幕.srt")
+        paths=self._dialog(webview.FileDialog.SAVE,("字幕 (*.srt)",),name="offvox_subtitles.srt")
         if paths:
             core.write_srt(cues_from(rows),paths[0])
             return str(paths[0])
@@ -484,14 +485,23 @@ class Api:
         out["media_music"]={str(self._path(i,"video")):{"path":str(self._path(m["bgm"],"bgm")),"separated":bool(m.get("separated"))} for i,m in data.get("musicByMedia",{}).items() if m.get("bgm")}
         out["ai"]={k:out["ai"].get(k,"") for k in ("provider","model","base_url")}
         out["tts"]={k:v for k,v in out["tts"].items() if k in ("provider","voice","rate","volume","pitch")}
-        target=self._draft if draft else next(iter(self._dialog(webview.FileDialog.SAVE,PROJECT,name="声画.shenghua.json")),None)
+        target=self._draft if draft else next(iter(self._dialog(webview.FileDialog.SAVE,PROJECT_SAVE,name="画外声.offvox.json")),None)
         if target:
+            if not draft and not target.name.lower().endswith(".offvox.json"):
+                stem = target.name
+                for suffix in (".shenghua.json", ".json", ".offvox"):
+                    if stem.lower().endswith(suffix):
+                        stem = stem[:-len(suffix)]
+                        break
+                target = target.with_name(stem + ".offvox.json")
+                if target.exists() and not self._window.create_confirmation_dialog("覆盖项目", f"是否替换 {target.name}？"):
+                    return None
             with self._lock:
                 atomic_json(target,out)
             return target.name
 
     def open_project(self,token,draft=False):
-        path=self._draft if draft else next(iter(self._dialog(webview.FileDialog.OPEN,PROJECT)),None)
+        path=self._draft if draft else next(iter(self._dialog(webview.FileDialog.OPEN,PROJECT_OPEN)),None)
         if not path:
             return None
         def load(*_):
@@ -684,7 +694,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="shenghua-web-",ignore_cleanup_errors=True) as folder:
         server=StudioServer(core.resource_path("."))
         api=Api(server,folder)
-        win=webview.create_window("声画 · AI 视频配音工作台",server.base+"index.html",js_api=api,confirm_close=False,hidden=True,frameless=True,easy_drag=False,width=1480,height=900,min_size=(1080,680),background_color="#09090b")
+        win=webview.create_window("画外声 · AI 视频配音工作台",server.base+"index.html",js_api=api,confirm_close=False,hidden=True,frameless=True,easy_drag=False,width=1480,height=900,min_size=(1080,680),background_color="#09090b")
         api._window=win
         win.events.closing += api._on_window_closing
         def sync_window_button():

@@ -1,4 +1,4 @@
-"""Generate the minimal "声画" application icon."""
+"""Generate the minimal "画外声" application icon."""
 
 from pathlib import Path
 

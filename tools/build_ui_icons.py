@@ -69,7 +69,7 @@ def _browser() -> Path:
 
 
 def _download(url: str) -> str:
-    request = urllib.request.Request(url, headers={"User-Agent": "ShengHua-icon-builder"})
+    request = urllib.request.Request(url, headers={"User-Agent": "OffVox-icon-builder"})
     with urllib.request.urlopen(request, timeout=30) as response:
         return response.read().decode("utf-8")
 

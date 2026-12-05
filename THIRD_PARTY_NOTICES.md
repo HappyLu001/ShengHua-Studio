@@ -2,7 +2,7 @@
 
 新版桌面窗口使用 pywebview（BSD-3-Clause）和 Microsoft Edge WebView2 Runtime。页面随包分发编译后的 Tailwind CSS、Lucide 图标、Inter 与 JetBrains Mono 字体；许可文本位于 licenses 目录。
 
-声画使用以下开源组件。发布包中的 `licenses` 目录包含需要随产品分发的许可证文本。
+画外声使用以下开源组件。发布包中的 `licenses` 目录包含需要随产品分发的许可证文本。
 
 - edge-tts 7.3.1 — LGPL-3.0-or-later；在线语音功能使用 Microsoft Edge 的在线语音服务。
 - FFmpeg（由 imageio-ffmpeg 分发）— 具体配置对应 LGPL/GPL 条款，以随包二进制信息为准。

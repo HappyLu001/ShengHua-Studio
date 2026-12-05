@@ -744,7 +744,7 @@ class StudioButton(RoundedButton):
 class App(TkinterDnD.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("声画 · 视频配音工具")
+        self.title("画外声 · AI 视频配音工作台")
         # Start large enough to show the complete player and editor.  On Windows
         # it opens maximized, while the responsive canvas still handles resizing.
         self.geometry("1600x960")
@@ -942,7 +942,7 @@ class App(TkinterDnD.Tk):
         elif label == "导出":
             self._export_dialog()
         elif label == "帮助":
-            messagebox.showinfo("声画","导入视频后，在 AI 引擎中配置视觉模型，点击 AI 生成内容字幕。双击片段可调整时间、台词和读法。")
+            messagebox.showinfo("画外声","导入视频后，在 AI 引擎中配置视觉模型，点击 AI 生成内容字幕。双击片段可调整时间、台词和读法。")
         else:
             self.inspector_tabs.select({"配音":0,"字幕":1,"设置":2}[label])
             if label=="字幕":
@@ -973,7 +973,7 @@ class App(TkinterDnD.Tk):
         header.pack_propagate(False)
         brand = tk.Frame(header, bg=COLORS["bg_panel"])
         brand.pack(side="left", padx=16, pady=8)
-        tk.Label(brand, text="声画", font=(FONT_NAME, 18, "bold"), fg=COLORS["text_main"], bg=COLORS["bg_panel"]).pack(anchor="w")
+        tk.Label(brand, text="画外声", font=(FONT_NAME, 18, "bold"), fg=COLORS["text_main"], bg=COLORS["bg_panel"]).pack(anchor="w")
         tk.Label(brand, text="AI 视频配音工作台", font=(FONT_NAME, 8), fg=COLORS["text_dim"], bg=COLORS["bg_panel"]).pack(anchor="w")
         for text, command, kind, icon in [("导出视频", self._export_dialog, "primary", "upload"), ("打开项目", self._open_project, "secondary", "folder-open"), ("新建项目", self._new_project, "secondary", "file-plus"), ("保存项目", self._save_project, "secondary", "save")]:
             self._button(header, text, command, kind=kind, icon=icon, bold=kind == "primary", padx=13, pady=8).pack(side="right", padx=(0, 8), pady=11)
@@ -1321,9 +1321,9 @@ class App(TkinterDnD.Tk):
 
     def _save_project(self, draft=False) -> None:
         value = tts_cache_root().parent / "自动保存.shenghua.json" if draft else filedialog.asksaveasfilename(
-            defaultextension=".shenghua.json",
-            filetypes=[("声画项目", "*.shenghua.json")],
-            initialfile=self.project_file.name if self.project_file else None,
+            defaultextension=".offvox.json",
+            filetypes=[("画外声项目", "*.offvox.json")],
+            initialfile=self.project_file.name.removesuffix(".shenghua.json").removesuffix(".offvox.json") + ".offvox.json" if self.project_file else "画外声.offvox.json",
         )
         if not value:
             return
@@ -1388,7 +1388,7 @@ class App(TkinterDnD.Tk):
         self.after(20000,self._autosave)
 
     def _open_project(self, value=None) -> None:
-        value = value or filedialog.askopenfilename(filetypes=[("声画项目", "*.shenghua.json"), ("所有文件", "*.*")])
+        value = value or filedialog.askopenfilename(filetypes=[("画外声项目", "*.offvox.json *.shenghua.json"), ("所有文件", "*.*")])
         if not value:
             return
         try:
@@ -2348,7 +2348,7 @@ class App(TkinterDnD.Tk):
             self._cancel_render()
             return
         if self.project_status.get() == "编辑中" and (self.video_path.get() or self.cues):
-            if not messagebox.askyesno("退出声画", "当前项目尚未保存，确定要退出吗？"):
+            if not messagebox.askyesno("退出画外声", "当前项目尚未保存，确定要退出吗？"):
                 return
         self._finish_close()
 
@@ -2611,7 +2611,7 @@ class App(TkinterDnD.Tk):
         if not self.cues:
             messagebox.showwarning("没有字幕", "请先添加时间轴字幕。")
             return
-        value = filedialog.asksaveasfilename(defaultextension=".srt", filetypes=[("SRT 字幕", "*.srt")])
+        value = filedialog.asksaveasfilename(initialfile="offvox_subtitles.srt", defaultextension=".srt", filetypes=[("SRT 字幕", "*.srt")])
         if value:
             write_srt(self.cues, Path(value))
             self.status.set("已导出 SRT。")

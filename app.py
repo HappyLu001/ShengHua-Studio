@@ -520,7 +520,7 @@ def synthesize_cloud_tts(
     headers = {
         "Authorization": f"Bearer {config.api_key.strip()}",
         "Content-Type": "application/json",
-        "User-Agent": "ShengHua/0.4",
+        "User-Agent": "OffVox/0.4",
     }
     if config.provider == TTS_PROVIDER_QWEN:
         endpoint = _validated_https_url(config.base_url, "阿里云 TTS 地址")
@@ -905,7 +905,7 @@ def api_chat_completion(
         headers={
             "Authorization": f"Bearer {config.api_key.strip()}",
             "Content-Type": "application/json",
-            "User-Agent": "ShengHua/0.3",
+            "User-Agent": "OffVox/0.3",
         },
         method="POST",
     )

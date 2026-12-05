@@ -307,7 +307,10 @@ def write_ass(
         "", "[Events]", "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text",
     ]
     for cue in subtitles:
-        lines.append(f"Dialogue: 0,{ass_time(cue.start)},{ass_time(cue.end)},Subtitle,,0,0,0,,{{\\an2\\pos({position_x},{position_y})}}{ass_escape(cue.caption)}")
+        caption = ass_escape(cue.text)
+        if cue.translation:
+            caption += rf"\N{{\fs{int(annotation_size)}}}" + ass_escape(cue.translation)
+        lines.append(f"Dialogue: 0,{ass_time(cue.start)},{ass_time(cue.end)},Subtitle,,0,0,0,,{{\\an2\\pos({position_x},{position_y})}}{caption}")
     for cue in annotations:
         lines.append(f"Dialogue: 1,{ass_time(cue.start)},{ass_time(cue.end)},Note,,0,0,0,,{ass_escape(cue.text)}")
     target.write_text("\n".join(lines), encoding="utf-8-sig")
@@ -397,6 +400,58 @@ def media_has_audio(ffmpeg: str, file: Path) -> bool:
         creationflags=NO_CONSOLE,
     )
     return "Audio:" in result.stderr
+
+
+def erase_geometry(ffmpeg, video, region):
+    if len(region) != 4 or not all(isinstance(v, (int, float)) and math.isfinite(v) and 0 <= v <= 1 for v in region):
+        raise ValueError("字幕选区无效，请重新框选。")
+    x1, y1, x2, y2 = region
+    # Parse the first decoded frame size, including display rotation. The PNG
+    # header contains the original dimensions even for anamorphic sources.
+    frame = subprocess.check_output([ffmpeg, "-v", "error", "-i", str(video), "-map", "0:v:0",
+        "-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "-"], creationflags=NO_CONSOLE)
+    if frame[:8] != bytes.fromhex("89504e470d0a1a0a"):
+        raise ValueError("无法读取原视频画面尺寸。")
+    w, h = (int.from_bytes(frame[n:n+4], "big") for n in (16, 20))
+    x, y = math.floor(x1*w), math.floor(y1*h)
+    width, height = math.ceil(x2*w)-x, math.ceil(y2*h)-y
+    if width < 2 or height < 2:
+        raise ValueError("选区过小，请拖动框住字幕。")
+    return (w, h), (x, y, width, height)
+
+
+def erase_filter(dimensions, rect):
+    w, h = dimensions
+    x, y, width, height = rect
+    # Give delogo neighbouring pixels even when the selection touches an edge.
+    return (f"format=yuv444p,pad=iw+4:ih+4:2:2,fillborders=2:2:2:2:smear,"
+          f"delogo=x={x+2}:y={y+2}:w={width}:h={height},crop={w}:{h}:2:2,"
+          "pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p")
+
+
+def erase_picture_subtitles(ffmpeg, video, target, region, start, progress, cancelled, mode="fast"):
+    """Repair a normalized rectangle in the displayed (autorotated) video frame."""
+    dimensions, rect = erase_geometry(ffmpeg, video, region)
+    duration = media_duration(ffmpeg, video)
+    command = [ffmpeg, "-y"]
+    if start is not None:
+        if not math.isfinite(start):
+            raise ValueError("预览时间无效。")
+        start = max(0, min(start, duration - 5))
+        command.extend(["-ss", str(start)])
+    command.extend(["-i", str(video), "-map", "0:v:0"])
+    if start is not None:
+        duration = min(duration, 5)
+        command.extend(["-t", str(duration)])
+    if mode in ("vsr", "vsr_fast"):
+        from vsr_repair import repair
+        return repair(ffmpeg, command[2:], target, dimensions, rect, duration, progress, cancelled, speed_first=mode == "vsr_fast")
+    if mode != "fast":
+        raise ValueError("未知的字幕擦除方式。")
+    vf = erase_filter(dimensions, rect)
+    command.extend(["-map", "0:a?", "-vf", vf, "-c:v", "libx264", "-preset", "veryfast",
+                    "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(target)])
+    run_with_progress(command, duration, progress, cancelled=cancelled)
 
 
 def strip_subtitle_streams(ffmpeg: str, video: Path, target: Path) -> None:
@@ -541,7 +596,7 @@ def cue_rate_for(cue, rate):
 
 
 def cue_cache_dir(text, config, rate, volume, pitch):
-    model = config.model
+    model = config.model + (":clean-v2" if config.provider == TTS_PROVIDER_CLONE else "")
     return tts_cache_root() / tts_cache_key(text, config.voice, rate, volume, pitch, config.provider, model)
 
 
@@ -688,6 +743,8 @@ async def synthesize_cues(
                                 ]
                             )
                         audio_filters.append(f"volume={_percent_factor(volume):.3f}")
+                        if config.provider == TTS_PROVIDER_CLONE:
+                            audio_filters.append("afftdn=nr=5:nf=-52,alimiter=limit=0.94:level=0:latency=1")
                         run(
                             [
                                 ffmpeg,
@@ -872,6 +929,26 @@ def api_chat_completion(
     return content.strip()
 
 
+def test_vision_connection(config: AIProviderConfig) -> str:
+    from secrets import choice
+    from PIL import Image
+
+    colors = {"红": "red", "绿": "lime", "蓝": "blue", "黄": "yellow"}
+    expected = "".join(choice(tuple(colors)) for _ in range(3))
+    image = Image.new("RGB", (288, 96))
+    for index, color in enumerate(expected):
+        image.paste(colors[color], (96 * index, 0, 96 * (index + 1), 96))
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    content = [{"type": "text", "text": "图片从左到右分为三等份。依次写出每份的颜色，用红绿蓝黄中的三个汉字回答，颜色可重复。"},
+               {"type": "image_url", "image_url": {"url": "data:image/png;base64," + encoded}}]
+    result = api_chat_completion(config, [{"role": "user", "content": content}])
+    if "".join(c for c in result if c in colors) != expected:
+        raise ValueError("模型已响应，但未正确识别测试画面。请核对视觉模型或重试。")
+    return "模型已正确识别测试画面。"
+
+
 def _parse_json_object(value: str) -> dict[str, object]:
     cleaned = value.strip()
     if cleaned.startswith("```"):
@@ -957,6 +1034,33 @@ def validate_caption_batch(content: str, expected: set[int]) -> dict[int, str]:
     return texts
 
 
+def caption_spans(content: str, start: int, count: int):
+    """Accept individual frames or adjacent groups, keeping every slot accounted for."""
+    items = _parse_json_object(content).get("items")
+    if not isinstance(items, list):
+        raise RuntimeError("AI 字幕缺少 items 数组。")
+    spans = {}
+    covered = set()
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("text"), str):
+            raise RuntimeError("AI 字幕段格式错误。")
+        first = item.get("index")
+        last = item.get("end_index", first)
+        if not all(str(v).isdigit() for v in (first, last)):
+            raise RuntimeError("AI 字幕段的起止索引无效。")
+        first, last = int(first), int(last)
+        if not start <= first <= last < start + count:
+            raise RuntimeError("AI 字幕段超出本组画面范围。")
+        slots = set(range(first, last + 1))
+        if slots & covered:
+            raise RuntimeError("AI 字幕段重复覆盖了同一画面。")
+        covered.update(slots)
+        spans[first] = (last, to_simplified_chinese(" ".join(item["text"].split())))
+    if len(covered) != count:
+        raise RuntimeError("AI 字幕段遗漏了画面，请重试。")
+    return dict(sorted(spans.items()))
+
+
 def visual_items_to_cues(
     frame_times: list[float],
     duration: float,
@@ -994,6 +1098,99 @@ def visual_items_to_cues(
     return cues
 
 
+def narrate_events(cues, config, rate, progress, *, force=False):
+    """Edit the observed events together, retaining source intervals and real pauses."""
+    if len(cues) < 3 and not force and all(len(c.text)<=caption_limits([c.start,c.end],rate)[0] for c in cues):
+        return cues
+    progress("正在串联动作、合并重复描述并校对旁白时长…")
+    result = []
+    for start in range(0, len(cues), 36):
+        batch = cues[start:start+36]
+        records = [dict(index=i, start=c.start, end=c.end, text=c.text) for i,c in enumerate(batch)]
+        prompt = (
+            "为无声视频撰写可以从头连读的中文旁白。输入是按时间排列的观察记录。先找出主体和动作发展的顺序，"
+            "将同一动作的铺垫、变化、结果合写成自然句，保留重要转折。不要连续重复主语，也不要逐项罗列背景。"
+            "不补造动机、对白、物种或因果。不同场景分开，超过一秒的空档不要跨越。"
+            "每项用 index 和 end_index 引用一段连续记录，所有记录均须覆盖，无意义的背景可用空 text。"
+            f"含标点每秒最多 {3.5*max(.5,min(1.,1+int(rate.rstrip('%'))/100)):.2f} 字，每段留约0.25秒停顿且最多36字。"
+            '返回 JSON {"items":[{"index":0,"end_index":1,"text":"…"}]}。'
+        )
+        history = [c.text for c in result[-2:]]
+        messages = [{"role":"system","content":prompt},{"role":"user","content":
+                     json.dumps(dict(previous=history, observations=records),ensure_ascii=False)}]
+        for attempt in range(2):
+            reply = api_chat_completion(config,messages,json_output=True,timeout=120)
+            try:
+                spans = caption_spans(reply,0,len(batch))
+                edited = []
+                for first,(last,text) in spans.items():
+                    left,right=batch[first].start,batch[last].end
+                    if text and (len(text)>caption_limits([left,right],rate)[0] or any(
+                            batch[k].start-batch[k-1].end>1 for k in range(first+1,last+1))):
+                        raise ValueError("句子超过朗读预算或跨过了空档，请拆分或压缩。")
+                    if text:
+                        edited.append(Cue(left,right,text))
+                if not edited:
+                    raise ValueError("请保留可见的主要动作。")
+                result.extend(edited)
+                break
+            except (RuntimeError,ValueError) as exc:
+                if attempt:
+                    raise RuntimeError(f"连贯旁白校对失败：{exc}") from exc
+                messages.extend([{"role":"assistant","content":reply},{"role":"user","content":str(exc)}])
+    return result
+
+
+def video_observations(video,config,rate,progress):
+    ffmpeg=imageio_ffmpeg.get_ffmpeg_exe()
+    duration=media_duration(ffmpeg,video)
+    if not math.isfinite(duration) or duration<=0:
+        raise ValueError("视频时长无效。")
+    # Balance the segments to avoid sending an undecodable subsecond tail.
+    parts=math.ceil(duration/90)
+    cues=[]
+    with tempfile.TemporaryDirectory(prefix="shenghua-video-") as folder:
+        clip=Path(folder)/"clip.mp4"
+        for i in range(parts):
+            offset=duration*i/parts
+            length=duration*(i+1)/parts-offset
+            progress(f"正在准备并发送无声视频（{i+1}/{parts}）…")
+            run([ffmpeg,"-y","-ss",str(offset),"-i",str(video),"-t",str(length),"-map","0:v:0",
+                 "-an","-sn","-dn","-map_metadata","-1","-vf",
+                 "fps=4,scale=768:768:force_original_aspect_ratio=decrease:force_divisible_by=2",
+                 "-c:v","libx264","-pix_fmt","yuv420p","-crf","24","-maxrate","480k","-bufsize","480k",
+                 "-movflags","+faststart",str(clip)])
+            encoded=base64.b64encode(clip.read_bytes()).decode("ascii")
+            prompt=(f"完整观看这段{length:.3f}秒无声视频，按动作发展写成可连续朗读的旁白。"
+                    "记录场景或动作发生变化的起止秒数，用片段内时间。同一动作写成一句，背景不单列，允许留白。"
+                    "仅描述确实可见的事，不提及视频中的声音。每秒约3个汉字，最多36字。"
+                    '返回 JSON {"items":[{"start":0,"end":4.2,"text":"…"}]}。'
+                    +"前段末尾仅用于衔接："+json.dumps([c.text for c in cues[-2:]],ensure_ascii=False))
+            messages=[{"role":"user","content":[{"type":"video_url","video_url":{"url":"data:video/mp4;base64,"+encoded},"fps":4},
+                                                 {"type":"text","text":prompt}]}]
+            reply=api_chat_completion(config,messages,json_output=True,timeout=180)
+            items=_parse_json_object(reply).get("items")
+            if not isinstance(items,list):
+                raise ValueError("视频模型没有返回带时间的观察记录。")
+            prev=0.
+            for row in items:
+                left,right=float(row["start"]),float(row["end"])
+                if not all(map(math.isfinite,(left,right))) or left<prev-.05 or right>length+.1:
+                    raise ValueError("视频模型返回的时间不在当前片段内。")
+                left,right=max(prev,left),min(length,right)
+                if right<=left:
+                    raise ValueError("视频模型返回了无效的动作时长。")
+                prev=right
+                if not isinstance(row["text"],str):
+                    raise ValueError("视频模型返回的字幕正文无效。")
+                text=to_simplified_chinese(row["text"].strip())
+                if text:
+                    cues.append(Cue(offset+left,offset+right,text))
+    if not cues:
+        raise ValueError("视频模型未识别到可生成旁白的动作。")
+    return narrate_events(cues,config,rate,progress,force=True)
+
+
 def generate_visual_caption_cues(
     video: Path,
     config: AIProviderConfig,
@@ -1003,21 +1200,26 @@ def generate_visual_caption_cues(
     """Generate timed Chinese content captions from sampled video frames."""
     if not config.enabled:
         raise ValueError("请选择 Qwen API、DeepSeek API 或 OpenAI API 视觉模型。")
+    if config.provider == "Qwen API" and re.match(r"^qwen(?:[234](?:[.]\d+)?-vl|3[.][5678]|4-max|-vl)",config.model.lower()):
+        return video_observations(video,config,rate,progress)
     system = (
         "你是无声视频的中文内容字幕编写器。根据按时间顺序提供的视频画面，描述观众实际能看到的"
         "场景、人物动作和明显变化。文字应客观、简洁、自然，适合直接作为屏幕字幕和旁白。"
         "不得虚构对话、声音、身份、因果或画面外信息；不要使用‘画面中’‘镜头里’等套话。"
-        "每段有独立的字数上限（含标点）。先看可用时长，只写这段能从容念完的一个动作或变化；"
-        "省略次要背景，英文、数字或缩写若念起来较长须再精简。上限不是目标，无需凑字数。"
-        "每张画面必须返回一次对应 index；若与上一张没有值得描述的新信息，text 返回空字符串。"
-        "只返回 JSON 对象，格式为："
-        '{"items":[{"index":0,"text":"一名男子走进厨房"}]}。'
+        "先通览整组图片，写一段可以连续朗读的解说，再按动作或话题的自然停顿划分字幕。"
+        "采样点只用于观察；同一操作或连续动作可以跨相邻画面写成一句。切换场景时另起一句。"
+        "例如连续出现设置页、字幕面板和字号变化，可写‘打开设置后，进入字幕面板调整字号。’"
+        "示例仅说明写法，正文必须以输入画面为准。承接上文省略重复主语，不逐帧报幕，不要每句都用‘然后’。"
+        "单帧按所示字数限制，多帧合并可使用合并时段的朗读预算，每段最多36字，含标点。"
+        "不为凑数添加背景描述，无新信息可留空。覆盖本组全部索引，各段连续且不重叠。"
+        '返回 JSON，例如 {"items":[{"index":0,"end_index":2,"text":"…"},{"index":3,"text":""}]}。'
     )
     with tempfile.TemporaryDirectory(prefix="shenghua-vision-") as temp_name:
         duration, frames = sample_video_frames(video, Path(temp_name), progress)
         boundaries = visual_caption_boundaries([t for t, _ in frames], duration)
         limits = caption_limits(boundaries, rate)
         all_items: list[object] = []
+        previous_lines = []
         batch_size = 6
         total_batches = math.ceil(len(frames) / batch_size)
         for batch_number, start in enumerate(range(0, len(frames), batch_size), start=1):
@@ -1027,7 +1229,8 @@ def generate_visual_caption_cues(
                     "type": "text",
                     "text": (
                         f"视频总时长 {seconds_to_time(duration)}。以下是第 {batch_number}/{total_batches} 组"
-                        "按时间顺序采样的画面。为每个 index 生成简体中文内容字幕，只输出约定 JSON。"
+                        "按时间顺序采样的画面。为本组撰写连贯的简体中文旁白，只输出约定 JSON。"
+                        + ("上组已写的台词仅供衔接，不要复述：" + json.dumps(previous_lines[-2:], ensure_ascii=False) if previous_lines else "")
                     ),
                 }
             ]
@@ -1057,33 +1260,46 @@ def generate_visual_caption_cues(
                 json_output=True,
                 timeout=120,
             )
-            texts = validate_caption_batch(content, set(range(start, start + len(batch))))
+            spans = caption_spans(content, start, len(batch))
+            texts = {}
+            span_limits = {}
             overlong = []
-            for index, text in texts.items():
-                if limits[index] < 2:
-                    texts[index] = ""
-                elif len(text) > limits[index]:
-                    overlong.append({"index": index, "limit": limits[index], "text": text})
+            for index, (last, text) in spans.items():
+                limit = caption_limits([boundaries[index], boundaries[last+1]], rate)[0]
+                span_limits[index] = limit
+                texts[index] = text if limit >= 2 else ""
+                if len(texts[index]) > limit:
+                    overlong.append({"index": index, "limit": limit, "text": text,
+                                     "context": (previous_lines + list(texts.values())[:-1])[-2:]})
+            # Keep action details for the continuity pass before shortening a
+            # dense sequence to fit isolated frame intervals.
+            if sum(bool(text) for text in texts.values()) >= 3:
+                overlong.clear()
             if overlong:
                 progress(f"正在按配音时长精简 {len(overlong)} 条字幕…")
                 revised = api_chat_completion(config, [
-                    {"role": "system", "content": "只压缩提供的字幕，每句保留核心事实，写成完整自然的短句。"
+                    {"role": "system", "content": "只压缩提供的字幕，每句保留核心事实，保留与 context 的衔接，写成自然短句。"
                      "每条 text 含标点不得超过 limit，不得添加说明。返回 JSON 对象 items，每项含原 index 和 text。"},
                     {"role": "user", "content": json.dumps(overlong, ensure_ascii=False)},
                 ], json_output=True, timeout=120)
                 for index, text in validate_caption_batch(revised, {r["index"] for r in overlong}).items():
-                    if not text or len(text) > limits[index]:
+                    if not text or len(text) > span_limits[index]:
                         # Fall back only to a complete clause, never cut a word in half.
                         first_clause = re.split(r"[，,。！？!?；;]", texts[index], maxsplit=1)[0].strip()
-                        if not first_clause or len(first_clause) > limits[index]:
-                            raise RuntimeError(f"第 {index+1} 段限 {limits[index]} 字，模型未能给出合适的短句，请重试。")
+                        if not first_clause or len(first_clause) > span_limits[index]:
+                            raise RuntimeError(f"第 {index+1} 段限 {span_limits[index]} 字，模型未能给出合适的短句，请重试。")
                         text = first_clause
                     texts[index] = text
-            all_items.extend({"index": i, "text": text} for i, text in texts.items())
+            for index, text in texts.items():
+                if text:
+                    previous_lines.append(text)
+                # Identical entries within a span become one cue and one TTS request.
+                all_items.extend({"index": slot, "text": text}
+                                 for slot in range(index, spans[index][0] + 1))
     cues = visual_items_to_cues([timestamp for timestamp, _path in frames], duration, all_items)
     if not cues:
         raise ValueError("视觉模型没有生成可用的内容字幕，请更换模型或手动添加字幕。")
-    return cues
+    return narrate_events(cues,config,rate,progress)
 
 
 def render(
@@ -1112,10 +1328,11 @@ def render(
     duck: bool = False,
     backdrop: bool = False,
     separated_music: bool = False,
+    erasure: dict | None = None,
 ) -> Path:
     if not video.is_file():
         raise ValueError("请选择有效的视频文件。")
-    if not subtitles and not (separated_music and background_music):
+    if generate_voiceover and not subtitles and not erasure and not background_music:
         raise ValueError("请至少添加一条字幕与配音。")
     generate_voiceover = generate_voiceover and bool(subtitles)
     use_background_music = background_music is not None and background_volume > 0.002
@@ -1171,18 +1388,30 @@ def render(
                 audio_filter = audio_filter.replace("[1:a]anull[voice]", "[1:a]asplit[voice][side]").replace("[music];","[musicbed];[musicbed][side]sidechaincompress=threshold=0.025:ratio=8:release=350[music];")
             scale = "" if resolution == "原始" else f"scale=-2:{int(resolution[:-1])},"
             codec = ["-c:v","prores_ks","-profile:v","3","-pix_fmt","yuv422p10le","-c:a","pcm_s16le"] if output.suffix == ".mov" else ["-c:v","libx264","-preset","medium","-crf","20","-c:a","aac","-b:a","192k"]
+            clean = ""
+            if erasure:
+                mode = erasure["mode"]
+                if mode not in ("fast", "vsr", "vsr_fast"):
+                    raise ValueError("未知的字幕擦除方式。")
+                dimensions, rect = erase_geometry(ffmpeg, video, erasure["region"])
+                progress("正在擦除原字幕并合成视频…")
+                if mode == "fast":
+                    clean = erase_filter(dimensions, rect) + ","
             command.extend([
-                "-filter_complex", f"[0:v]{scale}ass=subtitles.ass[v];{audio_filter}", "-map", "[v]", "-map", "[a]",
+                "-filter_complex", f"[0:v]{clean}{scale}ass=subtitles.ass[v];{audio_filter}", "-map", "[v]", "-map", "[a]",
                 *codec,
                 "-movflags", "+faststart", str(partial_output),
             ])
-            run_with_progress(
-                command,
-                video_duration,
-                lambda value: report_percent(0.35 + value * 0.65),
-                cwd=temp,
-                cancelled=cancelled,
-            )
+            def render_progress(value):
+                report_percent(0.35 + value * 0.65)
+
+            if erasure and mode != "fast":
+                from vsr_repair import repair
+                repair(ffmpeg, ["-i", str(video), "-map", "0:v:0"], partial_output,
+                       dimensions, rect, video_duration, render_progress, cancelled or (lambda: False),
+                       speed_first=mode == "vsr_fast", render_command=command, render_dir=temp)
+            else:
+                run_with_progress(command, video_duration, render_progress, cwd=temp, cancelled=cancelled)
         os.replace(partial_output, output)
     except Exception:
         partial_output.unlink(missing_ok=True)

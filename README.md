@@ -1,6 +1,10 @@
 # 声画 · AI 视频配音工作台
 
-声画是一款 Windows 桌面工具，适合为无声录屏、操作教程和演示视频制作字幕与旁白。它在本机抽取视频关键帧，由视觉模型根据画面生成带时间轴的字幕。你可以逐句修改、试听完整配音，再导出成片。已有字幕的素材也可以直接从 SRT 或 ASS 开始编辑。
+声画是一款 Windows 桌面工具，适合为无声录屏、操作教程和演示视频制作字幕与旁白。支持视频输入的千问模型可接收压缩后的无声视频，其他接入使用关键帧生成带时间轴的旁白。你可以逐句修改、试听完整配音，再导出成片。已有字幕的素材也可以直接从 SRT 或 ASS 开始编辑。
+
+## Windows 分享版
+
+从 [GitHub Releases](https://github.com/HappyLu001/ShengHua-Studio/releases/latest) 下载 Windows x64 压缩包，全部解压后双击 `ShengHua.exe`。运行需要 Microsoft Edge WebView2 Runtime，云端功能需在本机配置相应服务。
 
 ## 从源码启动
 

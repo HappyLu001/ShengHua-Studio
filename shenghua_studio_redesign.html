@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" class="dark">
+<html lang="zh-CN" class="dark" data-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -170,8 +170,189 @@
         #captionPlane{position:absolute;z-index:20;overflow:hidden;pointer-events:none}
         #videoSubtitleOverlay{pointer-events:auto;inset:auto;gap:0;width:max-content;max-width:none;transform:translate(-50%,-100%);transition:none}
         #liveSubtitleText,#liveSubtitleEn,#liveNote{font-family:"Microsoft YaHei UI",sans-serif;white-space:pre;letter-spacing:normal}
+        #liveSubtitleEn{font-size:var(--translation-em)!important;line-height:var(--translation-line)!important}
         #liveSubtitleText,#liveSubtitleEn{font-size:var(--sub-em);line-height:var(--sub-line);font-weight:400;color:white;padding:0;border:0;box-shadow:none;border-radius:0;backdrop-filter:none}
         #liveNote{position:absolute;line-height:1;font-weight:700;color:#ffffe8;pointer-events:none}
+    </style>
+<script>
+        const studioTheme = (() => {
+            const key = 'shenghua-theme';
+            const system = matchMedia('(prefers-color-scheme: light)');
+            const valid = value => ['dark', 'light', 'auto'].includes(value);
+            let mode = 'dark', touched = false, writes = Promise.resolve();
+            try { const saved = localStorage.getItem(key); if (valid(saved)) mode = saved; } catch {}
+            function apply() {
+                const light = mode === 'light' || (mode === 'auto' && system.matches);
+                document.documentElement.dataset.theme = light ? 'light' : 'dark';
+                document.documentElement.classList.toggle('dark', !light);
+                const toggle = document.getElementById('themeToggleBtn');
+                if (toggle) {
+                    toggle.title = light ? '切换到深色模式' : '切换到明亮模式';
+                    toggle.setAttribute('aria-label', toggle.title);
+                }
+                document.querySelectorAll('[data-theme-mode]').forEach(button =>
+                    button.setAttribute('aria-pressed', String(button.dataset.themeMode === mode)));
+            }
+            function remember() {
+                try { localStorage.setItem(key, mode); } catch {}
+            }
+            function select(value) {
+                mode = value;
+                touched = true;
+                apply();
+                remember();
+                const bridge = window.pywebview?.api;
+                if (bridge?.save_theme) writes = writes.then(() => bridge.save_theme(value)).catch(() =>
+                    showToast('主题已切换，本机偏好保存失败', 'warn'));
+            }
+            apply();
+            system.addEventListener('change', () => { if (mode === 'auto') apply(); });
+            document.addEventListener('DOMContentLoaded', () => {
+                apply();
+                document.getElementById('themeToggleBtn').onclick = () =>
+                    select(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
+                document.querySelectorAll('[data-theme-mode]').forEach(button =>
+                    button.onclick = () => select(button.dataset.themeMode));
+            });
+            return { restore(value) { if (!touched && valid(value)) { mode = value; remember(); apply(); } } };
+        })();
+    </script>
+    <style id="themeStyles">
+        :root { --theme-control:#18181e; --theme-line:#ffffff1c; --theme-ink:#e4e4e7; --theme-active:#30304a; --theme-selected:#c7d2fe; }
+        #themeToggleBtn { display:grid;place-items:center;width:32px;height:32px;flex:none;border-radius:10px;color:var(--theme-ink);border:1px solid var(--theme-line);background:var(--theme-control) }
+        #themeToggleBtn svg { width:16px;height:16px }
+        #themeToggleBtn:hover,.theme-options button:hover { background:var(--theme-active) }
+        html[data-theme="dark"] #themeToggleBtn .lucide-moon, html[data-theme="light"] #themeToggleBtn .lucide-sun { display:none }
+        .inspector-tools:has(#erasePictureButton)>button:first-child {grid-column:1/-1}
+        .erase-dialog [hidden] {display:none!important}
+        dialog.erase-dialog {width:min(720px,92vw)}
+        .erase-stage {line-height:0;position:relative;width:fit-content;max-width:100%;margin:auto;touch-action:none;cursor:crosshair}
+        .erase-stage canvas {display:block;max-width:100%;max-height:45vh;width:auto;height:auto}
+        .erase-region {position:absolute;pointer-events:none;border:2px solid #60a5fa;background:#2563eb30}
+        .erase-result {width:100%;max-height:45vh;background:#000}
+        .erase-dialog output {font-size:12px}
+        .appearance-card { padding:12px;border:1px solid var(--theme-line);border-radius:12px;color:var(--theme-ink) }
+        .appearance-card h3 { font-size:12px;font-weight:600;margin-bottom:8px }
+        .theme-options { display:flex;gap:3px;padding:3px;border-radius:9px;background:var(--theme-control) }
+        .theme-options button { flex:1;padding:5px;border-radius:6px;font-size:12px }
+        .theme-options [aria-pressed=true] { background:var(--theme-active);color:var(--theme-selected);font-weight:600 }
+        html[data-theme="light"] {
+            color-scheme:light;
+            --theme-control:#eef2f6; --theme-line:rgba(15,23,42,.12); --theme-ink:#0f172a;
+            --theme-active:#e0e7ff; --theme-selected:#3730a3; --canvas:#f3f5f8;
+            --panel:#fff; --soft:#fafbfc; --field:#f8fafc; --secondary:#475569; --muted:#64748b;
+            --blue:#1d4ed8; --overlay:rgba(15,23,42,.45);
+            & body {background:var(--canvas);color:var(--theme-ink);border-color:rgba(15,23,42,.14)}
+            & ::-webkit-scrollbar-thumb {background:rgba(15,23,42,.18)}
+            & :is(.bg-studio-950,[class*=" bg-studio-950/"],[class^="bg-studio-950/"]) {background-color:var(--canvas)}
+            & :is(.bg-studio-900,[class*=" bg-studio-900/"],[class^="bg-studio-900/"]) {background-color:var(--panel)}
+            & :is(.bg-studio-850,[class*=" bg-studio-850/"],[class^="bg-studio-850/"]) {background-color:var(--field)}
+            & .bg-studio-800 {background-color:var(--theme-control)}
+            & .bg-studio-700 {background-color:#cbd5e1}
+            & input.peer:checked + .bg-studio-700 {background-color:#2563eb}
+            & :is([class*=" border-white/"],[class^="border-white/"]):not(:where(#videoPlayerFrame *)) {border-color:var(--theme-line)}
+            & :is(.text-white,.text-zinc-100,.text-zinc-200,[class*=" text-white/"]):not(:where(#videoPlayerFrame *)) {color:var(--theme-ink)}
+            & .text-zinc-300:not(:where(#videoPlayerFrame *)) {color:var(--secondary)}
+            & :is(.text-zinc-400,.text-zinc-500,.text-zinc-600):not(:where(#videoPlayerFrame *)) {color:var(--muted)}
+            & :is(.text-blue-300,.text-blue-400,.text-indigo-300,.text-indigo-400):not(:where(#videoPlayerFrame *)) {color:var(--blue)}
+            & :is(button.bg-gradient-to-r,.bg-gradient-to-br .text-white,.bg-blue-600.text-white,.bg-black\/70.text-zinc-200) {color:white}
+            & :is([class~="hover:bg-white/5"],[class~="hover:bg-white/10"]):hover {background-color:#e8edf4;color:var(--theme-ink)}
+            & button[aria-label="关闭窗口"]:hover {background:#e11d48;color:white}
+            & :is(.cue-divider,.rail-rule,.bg-white\/10) {background-color:var(--theme-line)}
+            & .canvas-grid {background-color:#ebeef3;background-image:radial-gradient(circle,rgba(15,23,42,.08) 1px,transparent 1px)}
+            & #videoPlayerFrame {background:#000;color:white;color-scheme:dark;box-shadow:0 6px 22px #0f172a29}
+            & #playPauseBtn {background:#0f172a;color:white}
+            & :is(.timeline-tools,.studio-dialog header,.studio-dialog footer,.vc-head,.vc-foot,.chat-head) {border-color:var(--theme-line)}
+            & #scriptSplitter {background:var(--theme-control)}
+            & #audioWaveContainer {background:#eff6ff;border-color:#93c5fd}
+            & #audioWaveContainer.wave-empty:after {color:var(--muted)}
+            & #audioWaveformSvg {color:#3b82f6;opacity:1}
+            & #timelineVoiceLabel {background:white;color:#1e40af}
+            & #timelineSubtitleTrack>[data-active] {background:white;border-color:#cbd5e1;color:#334155}
+            & #timelineSubtitleTrack>[data-active=true] {background:#eef2ff;border-color:#6366f1;color:#312e81}
+            & [data-active] button[onclick*="cycleRole"] {background:#eff6ff;color:var(--blue);border-color:#bfdbfe}
+            & .cue-badge {background:#f1f5f9;color:var(--secondary);border-color:var(--theme-line)}
+            & .cue-end[data-state=done] .cue-static:before {background:#10b981}
+            & .cue-end[data-state=dirty] :is(.cue-dirty,.cue-retake) {color:#b45309;background:#fffbeb;border-color:#fcd34d}
+            & :is(.script-empty,.media-empty,.cue-action,.cue-number,.media-import small,.inspector-key-line,.audit-field,.drawer-control,.engine-chip) {color:var(--secondary)}
+            & :is(.media-empty,.engine-chip) {border-color:var(--theme-line)}
+            & :is(.import-plus,.vc-icon,.chat-brand,.chat-emblem,.chat-prompts svg,.vc-prompt b,#useCloneExample,#cloneDrop svg) {color:#4338ca}
+            & #workspaceRail :is(.nav-rail-btn,.rail-tool) {color:var(--secondary)}
+            & #workspaceRail button:is(:hover,[aria-pressed=true]) {color:var(--blue);background:#eff6ff}
+            & :is(.inspector-tools button,.script-empty button,.audit-path button,#multiSelectBar button,#expandMedia,.studio-dialog button):not(.dialog-primary) {color:var(--secondary);background:var(--field);border-color:var(--theme-line)}
+            & :is(body select,#cloneModal select,.audit-path input,.studio-dialog input:not([type=range],[type=checkbox]),.studio-dialog textarea,.vc-shell input,.vc-shell textarea,option,.chat-subtitle-picker textarea) {color-scheme:light;background-color:var(--field);color:var(--theme-ink);border-color:var(--theme-line)}
+            & :is(#cloneModal,#exportModal,#chatShade), & dialog.studio-dialog::backdrop {background:var(--overlay)}
+            & :is(.vc-shell,dialog.studio-dialog,#chatPanel) {background:var(--panel);color:var(--theme-ink);color-scheme:light;border-color:var(--theme-line);box-shadow:0 18px 50px #0f172a26}
+            & #chatPanel {box-shadow:-14px 0 40px rgba(15,23,42,.14)}
+            & :is(.music-card,.chat-subtitle-picker,.chat-prompts button,#chatLog .assistant p,#micPane,#cloneDrop,.vc-tabs,.vc-foot) {background:var(--field);color:var(--theme-ink);border-color:var(--theme-line)}
+            & .chat-card {background:white;border-color:var(--theme-line)}
+            & :is(.chat-identity strong,.reply-line strong,.reply-emphasis,#chatInput,.chat-tools button:hover,.chat-actions button:hover) {color:var(--theme-ink)}
+            & :is(.chat-prompts small,.chat-tools button,.chat-actions button,.chat-controls small,#chatModelLink,#chatWelcome>p,.chat-subtitle-picker label,.vc-head p,.vc-shell small,.vc-grid label,#cloneTextBox label,.vc-tabs button) {color:var(--secondary)}
+            & :is(#chatScript[aria-pressed=true],.chat-actions .chat-apply,.vc-tabs button[aria-pressed=true],.vc-prompt button,.cue-number[aria-pressed=true]) {color:#3730a3;background:#eef2ff}
+            & #chatLog .user small {color:#4338ca}
+            & #chatOnline {color:#047857}
+            & #chatOnline.offline {color:var(--muted);background:var(--theme-control)}
+            & :is(#micClock,#micWave) {background:var(--theme-control);color:var(--secondary)}
+            & #sampleCard {background:#eff6ff;border-color:#bfdbfe}
+            & #samplePlay {color:white}
+            & #cloneRecord {background:#fff1f2;color:#be123c;border-color:#fecdd3}
+            & :is(#cloneBadge,#sampleGrade,#chatStatus) {color:#92400e}
+            & #cloneModal .vc-good {color:#047857}
+            & :is(#scriptStatus,#cloneProgress,.inline-feedback button,.inline-feedback>[data-feedback]) {color:var(--blue)}
+            & .inline-feedback>.success {color:#047857}
+            & :is(.inline-feedback>.warn,#cloneTextError) {color:#be123c}
+            & .studio-dialog .dialog-primary {color:white;background:linear-gradient(100deg,#2563eb,#4f46e5)}
+            & .studio-dialog .dialog-danger {color:white;background:#be123c}
+            & input.studio-slider {background:#cbd5e1}
+            & [data-active] input[type=text]:focus {background:var(--field);color:var(--theme-ink)}
+            & [data-active] button.text-amber-300 {background:#fffbeb;border-color:#fcd34d;color:#92400e}
+            & [data-active] button.text-pink-300 {background:#fdf2f8;border-color:#fbcfe8;color:#9d174d}
+            & [data-active] button.text-emerald-300 {background:#ecfdf5;border-color:#a7f3d0;color:#065f46}
+            & :is(.text-emerald-300,.text-emerald-400) {color:#047857}
+            & #workspaceRail .nav-rail-btn[aria-pressed=true] {border-color:#93c5fd}
+            & #exportModal>div {background:var(--panel)}
+        }
+        .brand-title-row {line-height:1.15}
+        .brand-title-row + div {margin-top:3px}
+        .brand-pro-badge {
+            display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;
+            height:16px;line-height:1;padding:0 5px;font-size:9px;font-weight:700;letter-spacing:.06em;
+            text-transform:uppercase;border-radius:5px;flex-shrink:0;background:rgba(59,130,246,.14);
+            color:#60a5fa;border:1px solid rgba(59,130,246,.22);
+        }
+        html[data-theme="light"] .brand-pro-badge {
+            background:#eef2ff;color:#4f46e5;border-color:rgba(79,70,229,.16);
+        }
+        .fullscreen-restore {display:none;position:absolute;right:16px;top:16px;z-index:40;align-items:center;gap:7px;padding:8px 12px;border-radius:8px;border:1px solid #ffffff52;background:#101014d9;color:white;font-size:13px}
+        #videoPlayerFrame:fullscreen .fullscreen-restore {display:inline-flex}
+        .fullscreen-restore svg,.exit-x svg {width:16px;height:16px}
+        .exit-dialog {--exit-bg:#18181c;--exit-bar:#141418;--exit-line:#34343c;--exit-ink:#fafafa;--exit-muted:#aaaab5;--exit-red:#fb8994;
+            margin:auto;padding:0;width:min(416px,calc(100vw - 32px));border:1px solid var(--exit-line);border-radius:16px;background:var(--exit-bg);color:var(--exit-ink);box-shadow:0 18px 72px #0005}
+        .exit-dialog[open] {animation:exit-appear .16s ease-out}
+        .exit-dialog::backdrop {background:rgba(0,0,0,.65);backdrop-filter:blur(4px)}
+        html[data-theme="light"] .exit-dialog {--exit-bg:#fff;--exit-bar:#f8fafc;--exit-line:#e2e8f0;--exit-ink:#172033;--exit-muted:#475569;--exit-red:#b42338}
+        html[data-theme="light"] .exit-dialog::backdrop {background:rgba(15,23,42,.32)}
+        .exit-content {position:relative;padding:22px}
+        .exit-x {position:absolute;top:12px;right:12px;display:grid;place-items:center;width:30px;height:30px;color:var(--exit-muted);border-radius:7px}
+        .exit-emblem {display:grid;place-items:center;width:40px;height:40px;border-radius:12px;background:#f59e0b21;color:#d88710}
+        .exit-emblem svg {width:21px;height:21px}
+        .exit-emblem svg:last-child,.exit-dialog[data-mode="busy"] .exit-emblem svg:first-child {display:none}
+        .exit-dialog[data-mode="busy"] .exit-emblem {background:#818cf827;color:#818cf8}
+        .exit-dialog[data-mode="busy"] .exit-emblem svg:last-child {display:block;animation:exit-spin 1s linear infinite}
+        .exit-content h2 {margin:14px 0 7px;font-size:18px;font-weight:700}
+        .exit-content p {font-size:13px;line-height:1.65;color:var(--exit-muted);overflow-wrap:anywhere;white-space:pre-line;max-height:32vh;overflow:auto}
+        #exitSaveStatus:not(:empty) {margin-top:8px}
+        .exit-actions {display:flex;align-items:center;gap:8px;padding:14px 18px;border-top:1px solid var(--exit-line);background:var(--exit-bar)}
+        .exit-actions button {padding:7px 11px;border-radius:8px;font-size:13px;font-weight:600}
+        .exit-discard {color:var(--exit-red);margin-right:auto}
+        .exit-cancel {border:1px solid var(--exit-line);color:var(--exit-ink)}
+        .exit-x:hover,.exit-cancel:hover,.exit-discard:hover {background:#8882}
+        .exit-primary {background:linear-gradient(110deg,#2563eb,#5145d9);color:#fff}
+        .exit-dialog button:focus-visible,.fullscreen-restore:focus-visible {outline:2px solid #729eff;outline-offset:2px}
+        .exit-dialog button:disabled {opacity:.55}
+        @keyframes exit-appear {from {opacity:0;transform:translateY(5px)} to {opacity:1;transform:translateY(0)}}
+        @keyframes exit-spin {to {transform:rotate(360deg)}}
+        @media(prefers-reduced-motion:reduce){.exit-dialog[open],.exit-dialog[data-mode="busy"] .exit-emblem svg:last-child {animation:none}}
     </style>
 </head>
 <body class="bg-studio-950 text-zinc-100 font-sans antialiased h-screen w-screen overflow-hidden flex flex-col select-none">
@@ -186,9 +367,9 @@
                     <i data-lucide="audio-waveform" class="w-4 h-4 text-white"></i>
                 </div>
                 <div class="leading-tight">
-                    <div class="text-sm font-bold tracking-tight text-white flex items-center gap-1.5">
+                    <div class="brand-title-row text-sm font-bold tracking-tight text-white flex items-center gap-1.5">
                         声画
-                        <span class="text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-400 border border-blue-500/20">Pro</span>
+                        <span class="brand-pro-badge">PRO</span>
                     </div>
                     <div class="text-[10px] text-zinc-500 hidden sm:block">AI 视频配音工作台</div>
                 </div>
@@ -235,6 +416,9 @@
             </div>
 
             <!-- 主 CTA：导出视频 -->
+            <button id="themeToggleBtn" type="button" aria-label="切换到明亮模式" title="切换到明亮模式">
+                <i data-lucide="sun"></i><i data-lucide="moon"></i>
+            </button>
             <button onclick="openExportModal()" class="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-semibold shadow-lg shadow-blue-600/25 transition-all active:scale-95">
                 <i data-lucide="upload" class="w-3.5 h-3.5"></i>
                 <span>导出视频</span>
@@ -249,7 +433,7 @@
                         class="w-8 h-8 flex items-center justify-center rounded-lg text-zinc-400 hover:text-white hover:bg-white/5">
                     <i data-lucide="square" class="w-3.5 h-3.5"></i>
                 </button>
-                <button type="button" title="关闭窗口" aria-label="关闭窗口" onclick="window.pywebview.api.close_window()"
+                <button type="button" title="关闭窗口" aria-label="关闭窗口" onclick="requestAppExit()"
                         class="w-8 h-8 flex items-center justify-center rounded-lg text-zinc-400 hover:text-white hover:bg-rose-600">
                     <i data-lucide="x" class="w-4 h-4"></i>
                 </button>
@@ -339,6 +523,7 @@
                         <div class="absolute inset-0 opacity-30" style="background: radial-gradient(circle at 50% 40%, #3b82f6 0%, transparent 60%);"></div>
 
                         <video id="player" playsinline preload="metadata" class="absolute inset-0 w-full h-full object-contain"></video>
+                        <button id="leaveVideoFullscreen" type="button" class="fullscreen-restore" onclick="fullscreenVideo()" title="退出全屏 (Esc)" aria-label="退出视频全屏"><i data-lucide="minimize-2"></i>退出全屏</button>
                         <!-- 画面左上角状态徽标 (A/B 音频模式) -->
                         <div id="audioModeBadge" class="absolute top-2.5 left-2.5 z-20 px-2 py-0.5 rounded-md bg-blue-500/20 border border-blue-500/30 backdrop-blur-md text-[10px] font-medium text-blue-300 flex items-center gap-1.5">
                             <span class="w-1.5 h-1.5 rounded-full bg-blue-400 animate-pulse"></span>
@@ -358,7 +543,7 @@
                         <div id="captionPlane">
                         <div id="videoSubtitleOverlay" class="absolute bottom-3.5 inset-x-4 text-center z-20 transition-all duration-200 flex flex-col items-center gap-1">
                             <span id="liveSubtitleText" class="inline-block px-3.5 py-1 rounded-lg bg-black/65 backdrop-blur-md text-white font-medium shadow-lg border border-white/10">
-                                
+
                             </span>
                             <span id="liveSubtitleEn" class="hidden inline-block px-2.5 py-0.5 rounded bg-black/55 backdrop-blur-md text-zinc-300 text-[11px] tracking-wide">
                             </span>
@@ -513,7 +698,7 @@
                                     <i data-lucide="wand-2" class="w-3.5 h-3.5 text-indigo-400"></i>
                                     <div>
                                         <div class="font-medium">AI 生成内容字幕</div>
-                                        <div class="text-[10px] text-zinc-500">视觉关键帧自动写稿</div>
+                                        <div class="text-[10px] text-zinc-500">按动作发展生成连贯旁白</div>
                                     </div>
                                 </button>
                                 <button onclick="closeAllDropdowns(); aiPolishSubtitles()" class="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-zinc-200 hover:bg-white/10 transition-colors text-left">
@@ -608,6 +793,7 @@
                         <div class="inspector-tools">
                             <button type="button" onclick="runAction('voices')"><i data-lucide="refresh-cw"></i>刷新在线音色</button>
                             <button type="button" class="cleanup-action" onclick="runAction('strip')"><i data-lucide="eraser"></i>移除内封字幕</button>
+                            <button type="button" id="erasePictureButton" onclick="openEraseDialog()"><i data-lucide="scan-line"></i>擦除画面字幕</button>
                         </div>
                     </div>
 
@@ -718,11 +904,19 @@
 
                 <!-- ===== TAB 3: AI 引擎与 API 配置 ===== -->
                 <div id="tabPanel-engine" class="inspector-panel hidden space-y-4">
+                    <section class="appearance-card" aria-labelledby="appearanceTitle">
+                        <h3 id="appearanceTitle">界面外观</h3>
+                        <div class="theme-options" role="group" aria-labelledby="appearanceTitle">
+                            <button type="button" data-theme-mode="dark">深色</button>
+                            <button type="button" data-theme-mode="light">明亮</button>
+                            <button type="button" data-theme-mode="auto">跟随系统</button>
+                        </div>
+                    </section>
                     <!-- 视频内容理解 -->
                     <div class="p-3.5 rounded-xl bg-studio-850/70 border border-white/[0.06] space-y-3">
                         <div class="flex items-center justify-between">
                             <span class="text-xs font-semibold text-zinc-200">视频内容理解模型</span>
-                            <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400">已就绪</span>
+                            <span id="visionStatus" class="text-[10px] px-1.5 py-0.5 rounded text-zinc-400">未测试</span>
                         </div>
                         <div>
                             <label class="text-[11px] text-zinc-400 block mb-1">推理服务</label>
@@ -743,7 +937,7 @@
                                 <button onclick="runAction('test')" class="px-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-zinc-300 border border-white/10 transition-colors">测试</button>
                             </div>
                         </div>
-                        <p class="text-[10px] text-zinc-500 leading-relaxed">自动抽取压缩关键帧，由视觉模型生成内容脚本，不依赖原视频人声。</p>
+                        <p class="text-[10px] text-zinc-500 leading-relaxed">支持视频输入的千问模型会接收压缩后的无声视频；其他服务使用关键帧生成连贯旁白。</p>
                     </div>
 
                     <!-- 配音服务 -->
@@ -779,6 +973,20 @@
     </div>
 
     <div id="chatShade" hidden></div>
+    <dialog id="exitConfirmDialog" class="exit-dialog" aria-labelledby="exitHeading" aria-describedby="exitDetail">
+        <div class="exit-content">
+            <button type="button" class="exit-x" aria-label="取消退出"><i data-lucide="x"></i></button>
+            <div class="exit-emblem" aria-hidden="true"><i data-lucide="alert-triangle"></i><i data-lucide="loader-circle"></i></div>
+            <h2 id="exitHeading"></h2>
+            <p id="exitDetail"></p>
+            <p id="exitSaveStatus" role="status"></p>
+        </div>
+        <footer class="exit-actions">
+            <button type="button" class="exit-discard"></button>
+            <button type="button" class="exit-cancel">取消</button>
+            <button type="button" class="exit-primary"></button>
+        </footer>
+    </dialog>
     <dialog id="chatPanel" aria-labelledby="chatTitle">
         <div class="chat-head">
             <span class="chat-brand"><i data-lucide="sparkles" aria-hidden="true"></i></span>
@@ -864,7 +1072,8 @@
                     </div>
                 </div>
                 <div class="audit-field"><label for="exportPath">导出保存目录</label><div class="audit-path"><input id="exportPath" readonly value="跟随源视频目录"><button id="browseExport"><i data-lucide="folder-open"></i>浏览</button></div></div>
-                <div id="exportProgressWrap" class="hidden space-y-1.5">
+                <p id="exportEraseNote" class="text-xs text-blue-400" hidden></p>
+                    <div id="exportProgressWrap" class="hidden space-y-1.5">
                     <div class="flex justify-between text-[11px]">
                         <span class="text-blue-400">正在混合 AI 音轨并渲染硬字幕...</span>
                         <span id="exportPercent" class="font-mono text-zinc-300">0%</span>
@@ -1050,6 +1259,7 @@
                         ? 'bg-indigo-500/35 border-indigo-400 text-white z-10'
                         : 'bg-zinc-800/90 border-white/10 text-zinc-300 hover:border-indigo-400/50'
                 }`;
+                block.dataset.active = String(isActive);
                 block.style.left = `${leftPct}%`;
                 block.style.width = `${widthPct}%`;
                 block.id = "timeline-cue-"+sub.id;
@@ -1280,12 +1490,14 @@
         }
 
         function resetAudioSliders() {
-            document.getElementById('rateSlider').value = 0;
-            document.getElementById('volSlider').value = 0;
-            document.getElementById('pitchSlider').value = 0;
-            updateSliderLabel('rate', 0, '%');
-            updateSliderLabel('vol', 0, '%');
-            updateSliderLabel('pitch', 0, 'Hz');
+            let modified = false;
+            for (const [key, unit] of [["rate", "%"], ["vol", "%"], ["pitch", "Hz"]]) {
+                const slider = document.getElementById(key + "Slider");
+                modified ||= slider.value !== slider.defaultValue;
+                slider.value = slider.defaultValue;
+                updateSliderLabel(key, slider.value, unit);
+            }
+            if (modified) changed();
             showToast('声学参数已重置为默认', 'info');
         }
 
@@ -1331,6 +1543,12 @@
             if (selected && selected.dataset.view !== 'export') viewBeforeExport = selected.dataset.view;
             markRailView('export');
             const modal = document.getElementById('exportModal');
+            const note=document.getElementById('exportEraseNote');
+            note.hidden=!activeMedia?.erasure;
+            if(!note.hidden){
+                const method={fast:"快速擦除",vsr_fast:"VSR 速度优先",vsr:"VSR 逐帧"}[activeMedia.erasure.mode];
+                note.textContent="导出时擦除原字幕 · "+method;
+            }
             document.getElementById('exportPath').value=outputDir||"跟随源视频目录";
             document.getElementById('exportProgressWrap').classList.add('hidden');
             document.getElementById('exportBar').style.width = '0%';
@@ -1365,7 +1583,7 @@
 
         // 快捷键支持（空格播放/暂停、Ctrl+Z 撤销、Ctrl+Y 重做）
         document.addEventListener('keydown', (e) => {
-            if(document.querySelector('dialog.studio-dialog[open]') || e.target.closest('#scriptSplitter'))return;
+            if(document.querySelector('dialog.studio-dialog[open],#exitConfirmDialog[open]') || e.target.closest('#scriptSplitter'))return;
             if (e.code === 'Space' && e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') {
                 e.preventDefault();
                 togglePlay();

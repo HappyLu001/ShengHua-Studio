@@ -124,6 +124,7 @@ function refreshChatContext(){
     pill.querySelector("span").textContent=attached?"已附当前字幕 · "+chatContext().script.length+"/6000字":"附上当前字幕";
 }
 function syncCompose(){
+    if(exitDialog.open)queueMicrotask(refreshExitDialog);
     chatInput.disabled=chatBusy;
     $("chatSend").disabled=chatBusy||!chatInput.value.trim();
     $("chatWelcome").hidden=$("chatLog").childElementCount>0;
@@ -138,9 +139,7 @@ function clearChatSession(){
 function syncChatModel(){
     const ai=settings().ai,current=JSON.stringify(ai);
     if(current!==chatModel){clearChatSession();chatModel=current}
-    const offline=ai.provider==="本地离线";
-    $("chatOnline").textContent=offline?"离线":"在线";
-    $("chatOnline").classList.toggle("offline",offline);
+    updateServiceStatus();
     $("chatModelLink").querySelector("span").textContent=[ai.provider,ai.model||config.vision[ai.provider]?.model].filter(Boolean).join(" · ");
 }
 function chatAction(bar,icon,label,handler){
@@ -276,7 +275,7 @@ async function sendChat(){
     const question=chatInput.value.trim();
     if(chatBusy||!question)return;
     if(visionSelect.value==="本地离线"){$("chatStatus").textContent="请先在「AI 引擎」中配置推理模型。";return}
-    const version=chatVersion, ai=settings().ai;
+    const version=chatVersion, serviceAtStart=serviceRevision, ai=settings().ai;
     const {script,count}=$("chatScript").getAttribute("aria-pressed")==="true"?chatContext():{script:"",count:0};
     chatBusy=true;
     const userRow=addMessage("user",question,count);
@@ -288,9 +287,11 @@ async function sendChat(){
         await keyWrites;
         const reply=await api().chat(ai,chatHistory.slice(-12),question,script);
         if(version!==chatVersion)return;
+        if(serviceAtStart===serviceRevision){chatConnected=true;updateServiceStatus()}
         chatHistory.push({role:"user",content:question},{role:"assistant",content:reply});
         thinking.remove();addMessage("assistant",reply);chatInput.value="";
     }catch(error){
+        if(serviceAtStart===serviceRevision){chatConnected=false;if(visionResult==="视觉已验证")visionResult="";updateServiceStatus()}
         if(version===chatVersion){userRow.remove();$("chatStatus").textContent=error.message||String(error)}
     }finally{
         if(version===chatVersion){

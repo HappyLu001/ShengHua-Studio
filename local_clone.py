@@ -112,6 +112,8 @@ def voices():
 def reference(path):
     import numpy as np
     with wave.open(str(path)) as stream:
+        if stream.getnchannels() != 1 or stream.getsampwidth() != 2:
+            raise ValueError("参考录音需要转换为单声道 16 位 PCM。")
         rate = stream.getframerate()
         samples = np.frombuffer(stream.readframes(stream.getnframes()), dtype="<i2").astype(np.float32) / 32768
     if not 2 <= len(samples) / rate <= 30.1 or not np.any(abs(samples) > 0.002):
@@ -147,7 +149,18 @@ def synthesize(text, target, voice):
     if not installed():
         raise ValueError("缺少 ZipVoice 模型，请在「克隆音色」中下载。")
     transcript = json.loads((profile / "profile.json").read_text(encoding="utf8"))["text"]
-    rate, samples = reference(profile / "ref.wav")
+    # Process at inference time so previously saved voices also benefit.
+    import subprocess
+    import imageio_ffmpeg
+    ref = profile / "ref.wav"
+    rate, _ = reference(ref)
+    filtered = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-i", str(ref),
+        "-af", "highpass=f=65,afftdn=nr=8:nf=-48:tn=1", "-f", "f32le", "-"],
+        check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    samples = np.frombuffer(filtered.stdout, dtype="<f4").copy()
+    if not samples.size or np.max(np.abs(samples)) < .002:
+        raise ValueError("参考录音中没有足够清晰的人声，请换一段近距离录音。")
     root = model_dir()
     with _inference_lock:
         if _engine is None or _engine_dir != root:
@@ -162,11 +175,18 @@ def synthesize(text, target, voice):
         config.reference_audio = samples
         config.reference_sample_rate = rate
         config.reference_text = transcript
-        config.num_steps = 4
+        config.num_steps = 8
         audio = _engine.generate(text, config)
     pcm = np.asarray(audio.samples, dtype=np.float32)
     if not pcm.size or not np.isfinite(pcm).all() or not np.any(pcm):
         raise ValueError("本地克隆未生成有效语音，请检查参考录音和原文。")
+    pcm = pcm - np.mean(pcm)
+    pcm *= min(1., .94 / max(float(np.max(np.abs(pcm))), 1e-8))
+    fade = min(len(pcm)//2, round(audio.sample_rate * .008))
+    if fade:
+        ramp = np.linspace(0, 1, fade, dtype=np.float32)
+        pcm[:fade] *= ramp
+        pcm[-fade:] *= ramp[::-1]
     with wave.open(str(target),"wb") as stream:
         stream.setparams((1,2,audio.sample_rate,0,"NONE","not compressed"))
         stream.writeframes((np.clip(pcm,-1,1)*32767).astype("<i2").tobytes())

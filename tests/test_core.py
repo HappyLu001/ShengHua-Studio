@@ -242,6 +242,51 @@ class AIProviderTests(unittest.TestCase):
         self.assertEqual(chat.call_count, 2)
         self.assertEqual([(c.start,c.end,c.text) for c in cues], [(0,1.5,"男子开门"),(1.5,4.25,"男子进屋")])
 
+    def test_continuous_action_uses_one_cue_and_carries_context(self):
+        import json
+
+        line = "打开设置后，进入字幕面板调整字号。"
+        responses = [
+            [{"index": 0, "end_index": 2, "text": line},
+             {"index": 3, "end_index": 5, "text": ""}],
+            [{"index": 6, "text": "保存修改。"}],
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            image = Path(folder) / "frame.jpg"
+            image.write_bytes(b"frame")
+            frames = [(1.5 + i*3, image) for i in range(7)]
+            with mock.patch.object(app, "sample_video_frames", return_value=(21, frames)), mock.patch.object(
+                app, "api_chat_completion", side_effect=[json.dumps({"items": value}) for value in responses]
+            ) as chat:
+                cues = app.generate_visual_caption_cues(image, app.AIProviderConfig(
+                    "本地视觉模型", "local", "http://localhost", "test"), lambda _: None)
+        self.assertEqual([(c.start,c.end,c.text) for c in cues], [(0,9,line),(18,21,"保存修改。")])
+        self.assertIn(line, chat.call_args_list[1].args[1][-1]["content"][0]["text"])
+
+    def test_video_input_and_continuity_edit(self):
+        import base64
+        import json
+
+        config = app.AIProviderConfig("Qwen API", "test", "http://localhost", "qwen3-vl-plus")
+        observations = [{"start":0,"end":2,"text":"狐狸低头。"},
+                        {"start":2,"end":4,"text":"狐狸看向草丛。"},
+                        {"start":4,"end":6,"text":"草中有蛇。"}]
+        sequence = "狐狸低头望向草丛，一条蛇探出头来。"
+        def respond(_config, messages, **kwargs):
+            content = messages[-1]["content"]
+            if isinstance(content, list):
+                video = base64.b64decode(content[0]["video_url"]["url"].split(",",1)[1])
+                self.assertEqual(video[4:8], b"ftyp")
+                return json.dumps({"items":observations})
+            self.assertEqual(len(json.loads(content)["observations"]),3)
+            return json.dumps({"items":[{"index":0,"end_index":2,"text":sequence}]})
+        with tempfile.TemporaryDirectory() as folder:
+            video=Path(folder)/"test.mp4"
+            app.run([app.imageio_ffmpeg.get_ffmpeg_exe(),"-f","lavfi","-i","color=s=160x90:d=6",str(video)])
+            with mock.patch.object(app,"api_chat_completion",side_effect=respond):
+                cues=app.generate_visual_caption_cues(video,config,lambda _:None)
+        self.assertEqual([(c.start,c.end,c.text) for c in cues],[(0,6,sequence)])
+
     def test_visual_caption_request_contains_images_and_timestamps(self) -> None:
         config = app.AIProviderConfig("DeepSeek API", "secret", "https://api.deepseek.com", "deepseek-flash")
         with tempfile.TemporaryDirectory() as name:

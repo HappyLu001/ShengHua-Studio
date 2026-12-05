@@ -28,6 +28,7 @@ const api=()=>window.pywebview.api;
 const escapeHtml=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 window.addEventListener("unhandledrejection",e=>{showToast(e.reason?.message||String(e.reason),"warn");e.preventDefault()});
 function markDirty(){
+    if(!activeMedia && !entries.size)return;
     if(!dirty&&window.pywebview?.api)api().set_dirty(true);
     dirty=true;
     const dot=$("projectTitle").nextElementSibling;
@@ -42,7 +43,8 @@ function savedIndicator(){
 function markSaved(caption){
     if(caption!=="草稿已保存")api().set_dirty(false);
     const dot=$("projectTitle").nextElementSibling;
-    dot.title=caption;dot.classList.replace("bg-amber-400","bg-emerald-500");
+    dot.title=caption==="草稿已保存"&&dirty?"草稿已保存，项目有未保存的更改":caption;
+    if(caption!=="草稿已保存"||!dirty)dot.classList.replace("bg-amber-400","bg-emerald-500");
 }
 function changed(){
     scheduleCuePlan();
@@ -50,11 +52,25 @@ function changed(){
     drawPeaks();syncSound();
 }
 function opts(select,values){select.replaceChildren(...Object.entries(values).map(([label,value])=>new Option(label,value)))}
+let serviceRevision=0, visionResult="", chatConnected=false;
+function updateServiceStatus(){
+    const provider=visionSelect.value;
+    const offline=provider==="本地离线";
+    const configured=provider==="本地视觉模型"||savedKeys.has(provider)||config.envVision?.includes(provider);
+    const initial=offline?"离线":configured?"未测试":"待配置密钥";
+    $("visionStatus").textContent=visionResult||initial;
+    const online=chatConnected||visionResult==="视觉已验证";
+    $("chatOnline").textContent=online?"已连接":initial;
+    $("chatOnline").classList.toggle("offline",!online);
+}
+function invalidateService(){
+    serviceRevision++;visionResult="";chatConnected=false;updateServiceStatus();
+}
 function providerChanged(){
     const v=config.vision[visionSelect.value]; const pref=config.visionPreferences?.[visionSelect.value];
     modelField.value=pref?.model||v.model;endpoint.value=pref?.base_url||v.base_url;
     visionKey.disabled=visionSelect.value==="本地离线";
-    renderKey(visionSelect,visionKey);
+    renderKey(visionSelect,visionKey);invalidateService();
 }
 let preferenceWrite=Promise.resolve();
 function rememberVision(){
@@ -82,9 +98,11 @@ function renderKey(select,field){
 }
 function writeKey(select,field,value){
     const provider=select.value;
+    if(select===visionSelect)invalidateService();
     keyWrites=keyWrites.catch(()=>{}).then(async()=>{
         await api().set_key(provider,value);
         if(value)savedKeys.add(provider);else savedKeys.delete(provider);
+        updateServiceStatus();
         if(select.value===provider && field.value.trim()===value)renderKey(select,field);
     });
     keyWrites.then(()=>scheduleCuePlan(true),()=>{});
@@ -109,7 +127,7 @@ function settings(){
 function restoreOptions(doc){
     const {ai={},tts={},audio={},studio={},subtitles:style={}}=doc;
     visionSelect.value=Object.hasOwn(config.vision,ai.provider)?ai.provider:defaultSettings.ai.provider;
-    providerChanged();modelField.value=ai.model||modelField.value;endpoint.value=ai.base_url||endpoint.value;
+    providerChanged();modelField.value=ai.model||modelField.value;endpoint.value=ai.base_url||endpoint.value;invalidateService();
     pronunciations={...(studio.pronunciations||{})};
     const provider=tts.provider==="本地 TTS（OpenAI 兼容）"?config.localTts:tts.provider;
     ttsSelect.value=config.tts.includes(provider)?provider:config.edgeTts;voiceOptions();
@@ -186,7 +204,8 @@ function addMedia(items){
 }
 function projectData(){
     if(activeMedia)activeMedia.cues=subtitles;
-    return {...settings(),active:activeMedia?.id,bgm:bgm?.id,
+    return {...settings(),output_directory:outputDir,active:activeMedia?.id,bgm:bgm?.id,
+        eraseByMedia:Object.fromEntries(Array.from(entries).filter(([,m])=>m.erasure).map(([id,m])=>[id,m.erasure])),
         musicByMedia:Object.fromEntries(Array.from(entries,([id,m])=>[id,{bgm:m.bgm?.id,separated:!!m.separated}])),
         media:Object.fromEntries(Array.from(entries,([id,m])=>[id,serialize(m.cues)]))};
 }
@@ -196,7 +215,12 @@ async function saveProject(draft){
     let name;
     if(draft)draftInFlight=true;
     try{name=await api().save_project(data,draft);clearFeedback("save")}catch(error){showToast(error.message||String(error),"warn","save",()=>saveProject(draft));return}finally{if(draft)draftInFlight=false}
-    if(name){if(draft){lastDraft=signature;markSaved("草稿已保存")}else{markSaved("项目已保存");$("projectTitle").textContent=name;dirty=false;savedIndicator()}}
+    if(!name)return;
+    if(draft){lastDraft=signature;markSaved("草稿已保存");return}
+    $("projectTitle").textContent=name;
+    if(signature===JSON.stringify(projectData())){
+        dirty=false;markSaved("项目已保存");savedIndicator();return true;
+    }
 }
 function reset(){
     clearChatSession();epoch++;activate(null);entries.clear();renderLibrary();restoreOptions(defaultSettings);lastDraft="";dirty=false;
@@ -208,12 +232,13 @@ async function openProject(draft){
     await job("open",token=>api().open_project(token,draft),result=>{
         reset();restoreOptions(result.project);addMedia(result.media);bgm=result.bgm;
         if(activeMedia)activeMedia.bgm=bgm;setMusic();outputDir=result.project.output_directory||"";
-        $("projectTitle").textContent=result.name;dirty=false;
+        $("projectTitle").textContent=result.name;dirty=false;markSaved("项目已打开");
     },false);
 }
 // Feedback stays in the layout so it never covers transport or synthesis controls.
 const feedbackSlots = new Map();
 function slotFor(kind){
+    if(kind.startsWith("erase_"))return document.querySelector(".erase-dialog .inline-feedback")||$("scriptFeedback");
     if(kind==="clone")return $("cloneFeedback");
     const locations={
         voices:["button[onclick*=\"runAction('voices')\"]",1],strip:["button[onclick*=\"runAction('strip')\"]",1],
@@ -252,6 +277,7 @@ function clearFeedback(kind){
     document.querySelectorAll("[data-feedback]").forEach(n=>{if(n.dataset.feedback===kind)n.remove()});
 }
 function taskStatus(){
+    if(exitDialog.open)queueMicrotask(refreshExitDialog);
     const jobs=Array.from(pending.values()).filter(ctx=>ctx.epoch===epoch&&(!ctx.guard||ctx.media===activeMedia?.id));
     const ctx=jobs.at(-1),node=$("scriptStatus");
     const message=ctx?"◌ "+ctx.statusText+(ctx.percent==null?"":" · "+Math.round(ctx.percent)+"%"):"";
@@ -279,6 +305,10 @@ window.studioEvent=e=>{
         if(e.message)ctx.statusText=e.message;
         if(e.percent!=null)ctx.percent=e.percent;
         taskStatus();
+        if(e.kind.startsWith("erase_")){
+            const status=document.querySelector(".erase-dialog output");
+            if(status)status.textContent=e.message+(e.percent==null?"":" · "+Math.round(e.percent)+"%");
+        }
         if(e.kind==="clone"&&e.message)$("cloneProgress").textContent=e.message;
         if(e.kind==="export"){
             if(e.percent!=null){const p=Math.round(e.percent);$("exportPercent").textContent=p+"%";$("exportBar").style.width=p+"%"}
@@ -288,6 +318,7 @@ window.studioEvent=e=>{
     }
     pending.delete(e.job);ctx.finish();taskStatus();
     if(ctx.epoch!==epoch || (ctx.kind==="proxy"&&ctx.media!==activeMedia?.id) || (ctx.guard&&(ctx.media!==activeMedia?.id||ctx.revision!==revision))){return}
+    if(ctx.kind==="test"&&ctx.serviceRevision!==serviceRevision)return;
     if(e.status!=="done"){
         if(ctx.kind==="proxy"&&activeMedia)activeMedia.converting=false;
         showToast(e.message||"任务失败",e.status==="cancelled"?"info":"warn",ctx.kind,e.status==="cancelled"?null:ctx.retry);
@@ -304,19 +335,25 @@ async function importSubs(){
     if(rows){saveHistory();subtitles=normalize(rows);refreshCues()}
 }
 async function exportSRT(){const path=await api().subtitles("export",serialize());if(path)showToast("字幕已保存："+path,"success")}
-const taskLabels={retake:"重配本句",test:"测试视觉服务",voices:"刷新在线音色",captions:"分析视频画面",polish:"润色脚本",translate:"翻译脚本",preview:"生成试听",track:"合成全片配音",export:"导出视频",separate:"提取原片伴奏",clone:"克隆音色",proxy:"转换预览格式",music_proxy:"转换配乐预览格式",strip:"移除内封字幕"};
+const taskLabels={erase_preview:"预览字幕擦除效果",erase_video:"擦除画面字幕",retake:"重配本句",test:"测试视觉服务",voices:"刷新在线音色",captions:"分析视频画面",polish:"润色脚本",translate:"翻译脚本",preview:"生成试听",track:"合成全片配音",export:"导出视频",separate:"提取原片伴奏",clone:"克隆音色",proxy:"转换预览格式",music_proxy:"转换配乐预览格式",strip:"移除内封字幕"};
 async function runAction(kind,extra={}){
+    if(kind==="test"&&visionSelect.value==="本地离线")return showToast("请先选择视觉模型服务","info","test");
     if(!activeMedia&&!["test","voices","clone","preview"].includes(kind))return showToast("请先导入视频","warn",kind);
     if(Array.from(pending.values()).some(x=>x.kind===kind))return showToast("该任务正在执行");
-    if((["track","translate","polish"].includes(kind)||(kind==="export"&&!activeMedia?.separated))&&!subtitles.length)return showToast("请先添加脚本","warn",kind);
+    if((["track","translate","polish"].includes(kind)||(kind==="export"&&generate.checked&&!bgm&&!activeMedia?.separated&&!activeMedia?.erasure))&&!subtitles.length)return showToast("请先添加脚本","warn",kind);
     try{await keyWrites}catch(error){showToast(error.message||String(error),"warn",kind,()=>runAction(kind,extra));return}
-    const data={...settings(),mediaId:activeMedia?.id,rows:serialize(),bgm:bgm?.id,separated:!!activeMedia?.separated,...extra};
+    const data={...settings(),output_directory:outputDir,mediaId:activeMedia?.id,rows:serialize(),erasure:activeMedia?.erasure||null,bgm:bgm?.id,separated:!!activeMedia?.separated,...extra};
     if(["captions","test","voices","proxy","music_proxy","separate","strip","clone"].includes(kind))data.rows=[];
     const btn={track:$("batchSynthBtn"),preview:$("previewVoiceBtn"),captions:$("aiMenuBtn"),export:$("startExportBtn")}[kind];
     if(btn)btn.disabled=true;
     if(kind==="export")$("exportProgressWrap").classList.remove("hidden");
     const retry=()=>runAction(kind,extra);
+    const serviceAtStart=serviceRevision;
     return job(kind,token=>{
+        if(kind==="test"){
+            pending.get(token).serviceRevision=serviceAtStart;
+            visionResult="测试中";updateServiceStatus();
+        }
         if(kind==="retake"){pending.get(token).cueId=extra.cueId;paintCuePlan()}
         if(kind==="export")exportJob=token;
         return api().task(kind,token,data);
@@ -331,7 +368,9 @@ async function runAction(kind,extra={}){
                 if(!isAiAudioMode)toggleAudioCompare();
                 seekTime(Math.max(0,extra.reviewStart-1));player.play().catch(()=>{});
             }showToast("配音已就绪，可播放试听","success","track")}
-        if(kind==="test")showToast(result,"success","test");
+        if(kind==="test"&&serviceAtStart===serviceRevision){
+            visionResult="视觉已验证";updateServiceStatus();showToast(result,"success","test");
+        }
         if(kind==="proxy"){activeMedia.proxy=result;player.src=result}
         if(kind==="music_proxy"&&bgm?.id===data.bgm){bgm.proxy=result;music.src=result;syncSound(true)}
         if(kind==="voices"){config.voices[config.edgeTts]={...config.voices[config.edgeTts],...result};voiceOptions();showToast("已刷新","success","voices")}
@@ -345,6 +384,9 @@ async function runAction(kind,extra={}){
             closeCloneModal();showToast("克隆音色已保存，可点击试听","success");
         }
     },!["export","test","voices","clone","proxy"].includes(kind),()=>{
+        if(kind==="test"&&serviceAtStart===serviceRevision&&visionResult==="测试中"){
+            visionResult="未通过";updateServiceStatus();
+        }
         if(btn)btn.disabled=false;
         if(kind==="retake")paintCuePlan();
         if(kind==="clone"){$("cloneProgress").textContent="";updateCloneForm(false)}
@@ -506,7 +548,7 @@ function updateCloneForm(working=Array.from(pending.values()).some(x=>x.kind==="
     $("micWave").querySelector("canvas").hidden=!cloneRecording;
 }
 document.addEventListener("keydown",event=>{
-    if(!$("cloneModal").classList.contains("hidden")){
+    if(!$("exitConfirmDialog").open&&!$("cloneModal").classList.contains("hidden")){
         if(event.key==="Escape"){event.preventDefault();closeCloneModal()}
         if(event.key==="Escape")event.stopImmediatePropagation();
     }
@@ -639,6 +681,65 @@ function toggleTrackMute(btn,name){
     btn.classList.toggle("text-rose-300",name==="字幕轨"?hideSubs:voiceMuted);syncSound();
 }
 function toggleTrackSolo(btn){solo=!solo;btn.classList.toggle("text-amber-300",solo);syncSound()}
+const exitDialog=$("exitConfirmDialog");
+const exitPrimary=exitDialog.querySelector(".exit-primary");
+const exitDiscard=exitDialog.querySelector(".exit-discard");
+const exitCancel=exitDialog.querySelector(".exit-cancel");
+let exitSaving=false, exitClosing=false;
+
+function exitTasks(){
+    const labels=Array.from(pending.values(),job=>job.statusText+
+        (job.percent==null?"":" · "+Math.round(job.percent)+"%"));
+    if(typeof chatBusy!=="undefined"&&chatBusy)labels.push("AI 助手正在生成回复");
+    return labels;
+}
+function refreshExitDialog(){
+    if(!exitDialog.open||exitSaving||exitClosing)return;
+    const tasks=exitTasks(),busy=tasks.length>0;
+    if(!busy&&!dirty){exitDialog.close();return}
+    const mode=busy?"busy":"dirty",switched=exitDialog.dataset.mode!==mode;
+    exitDialog.dataset.mode=mode;
+    $("exitHeading").textContent=busy?"后台任务正在运行，确定退出？":"退出前是否保存更改？";
+    $("exitDetail").textContent=busy?tasks.join("\n"):
+        "项目「"+$("projectTitle").textContent.trim()+"」有未保存的编辑内容，直接退出可能会丢失最近修改。";
+    exitDiscard.textContent=busy?"仍要强制退出":"不保存退出";
+    exitPrimary.textContent=busy?"继续等待":"保存并退出";
+    exitCancel.hidden=busy;
+    if(switched){$("exitSaveStatus").textContent="";exitPrimary.focus()}
+}
+async function finishExit(){
+    if(exitClosing)return;
+    exitClosing=true;
+    try{await api().force_close_window()}
+    catch(error){exitClosing=false;showToast(error.message||String(error),"warn");refreshExitDialog()}
+}
+window.requestAppExit=function(){
+    if(exitSaving||exitClosing)return;
+    if(!dirty&&!exitTasks().length){finishExit();return}
+    if(!exitDialog.open){
+        exitDialog.dataset.mode="";$("exitSaveStatus").textContent="";exitDialog.showModal();
+    }
+    refreshExitDialog();
+};
+exitDialog.querySelector(".exit-x").onclick=exitCancel.onclick=()=>exitDialog.close();
+exitDiscard.onclick=finishExit;
+exitDialog.addEventListener("cancel",e=>{if(exitSaving||exitClosing)e.preventDefault()});
+exitPrimary.onclick=async()=>{
+    if(exitSaving||exitClosing)return;
+    if(exitDialog.dataset.mode==="busy"){exitDialog.close();return}
+    exitSaving=true;
+    const buttons=exitDialog.querySelectorAll("button");
+    buttons.forEach(button=>button.disabled=true);
+    $("exitSaveStatus").textContent="正在保存项目…";
+    try{
+        const saved=await saveProject(false);
+        if(saved&&!dirty&&!exitTasks().length){await finishExit();return}
+        $("exitSaveStatus").textContent=saved?"请等待当前任务完成。":"项目尚未保存。";
+    }finally{
+        exitSaving=false;buttons.forEach(button=>button.disabled=false);
+        refreshExitDialog();if(exitDialog.open&&!exitClosing)exitPrimary.focus();
+    }
+};
 function fullscreenVideo(){if(document.fullscreenElement)document.exitFullscreen();else $("videoPlayerFrame").requestFullscreen()}
 function insertPause(id){
     const s=subtitles.find(x=>x.id===id);saveHistory();s.spoken=(s.spoken||s.text)+"[停顿]";editCue(id);
@@ -690,6 +791,102 @@ function editCue(id){
         saveHistory();Object.assign(s,{start:+start.value,end:+end.value,spoken:spoken.value===s.text?"":spoken.value,note:note.value,en:translation.value,voice:select.value,voice_provider:ttsSelect.value});subtitles.sort((a,b)=>a.start-b.start);refreshCues();d.close()});
     button("取消",()=>d.close());
 }
+function openEraseDialog(){
+    if(!activeMedia || player.readyState<2)return showToast("请先导入视频，等待画面加载后再框选字幕","warn");
+    player.pause();
+    const media=activeMedia, mediaId=media.id, start=player.currentTime;
+    const {d,body,button}=panel("擦除画面字幕","scan-line");
+    d.classList.add("erase-dialog");
+    body.innerHTML='<label class="audit-field">擦除方式<select class="erase-mode"><option value="fast">快速擦除 · 简单背景</option><option value="vsr_fast">VSR AI 修复 · 速度优先</option><option value="vsr">VSR AI 修复 · 逐帧</option></select></label><p class="erase-help">在当前画面拖动框住字幕。快速擦除使用选区周围的像素补全背景。</p><div class="erase-stage"><canvas></canvas><span class="erase-region" hidden></span></div><video class="erase-result" controls playsinline hidden></video><output aria-live="polite"></output><div class="inline-feedback"></div>';
+    const stage=body.querySelector(".erase-stage"),canvas=stage.querySelector("canvas"),box=stage.querySelector("span");
+    const result=body.querySelector("video"),status=body.querySelector("output");
+    const scale=Math.min(1,1000/player.videoWidth,620/player.videoHeight);
+    canvas.width=Math.max(1,Math.round(player.videoWidth*scale));canvas.height=Math.max(1,Math.round(player.videoHeight*scale));
+    canvas.getContext("2d").drawImage(player,0,0,canvas.width,canvas.height);
+    let anchor=null, region=null, running=null;
+    function point(event){
+        const r=canvas.getBoundingClientRect();
+        return [Math.max(0,Math.min(1,(event.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(event.clientY-r.top)/r.height))];
+    }
+    function draw(event){
+        const [x,y]=point(event),[a,b]=anchor;
+        region=[Math.min(a,x),Math.min(b,y),Math.max(a,x),Math.max(b,y)];
+        paintRegion();
+    }
+    function paintRegion(){
+        const [l,t,r,f]=region;
+        Object.assign(box.style,{left:l*100+"%",top:t*100+"%",width:(r-l)*100+"%",height:(f-t)*100+"%"});
+        box.hidden=false;
+    }
+    stage.onpointerdown=e=>{
+        if(running||!e.isPrimary||e.button!==0)return;
+        anchor=point(e);stage.setPointerCapture(e.pointerId);draw(e);status.textContent="";
+    };
+    stage.onpointermove=e=>{if(anchor&&e.isPrimary)draw(e)};
+    stage.onpointerup=e=>{
+        if(!anchor||!e.isPrimary)return;
+        draw(e);anchor=null;
+        if((region[2]-region[0])*canvas.width<2||(region[3]-region[1])*canvas.height<2){
+            region=null;box.hidden=true;status.textContent="请拖动鼠标框出字幕区域。";
+        }
+    };
+    stage.onpointercancel=()=>{anchor=null;region=null;box.hidden=true};
+    const back=button("重新框选",()=>{
+        result.pause();result.removeAttribute("src");result.load();result.hidden=true;stage.hidden=false;back.hidden=true;
+        status.textContent="可在原画面重新框选。";
+    });
+    back.hidden=true;
+    const mode=body.querySelector(".erase-mode");
+    mode.onchange=()=>{
+        if(!result.hidden)back.click();
+        body.querySelector(".erase-help").textContent=mode.value==="vsr_fast"
+            ?"CPU 每秒最多修复 6 帧，适合背景变化较慢的镜头。快速运动时可切换逐帧模式。"
+            :mode.value==="vsr"
+            ?"框住字幕，VSR 会参考相邻帧修复选区。CPU 处理较慢，建议先预览 5 秒。"
+            :"在当前画面拖动框住字幕。快速擦除使用选区周围的像素补全背景。";
+    };
+    if(media.erasure){
+        region=[...media.erasure.region];mode.value=media.erasure.mode;mode.onchange();paintRegion();
+    }
+    function previewErasure(){
+        if(!region)return showToast("请先拖动框选要擦除的字幕","warn");
+        if(running)return;
+        const kind="erase_preview";
+        const data={mediaId,region:[...region],start,mode:mode.value};
+        result.pause();
+        clear.disabled=mode.disabled=test.disabled=save.disabled=back.disabled=true;
+        status.textContent="正在生成预览…";
+        job(kind,token=>{
+            running=token;
+            return api().task(kind,token,data);
+        },asset=>{
+            result.src=asset;result.hidden=false;stage.hidden=true;back.hidden=false;
+            status.textContent="擦除效果预览";result.play().catch(()=>{});
+        },true,()=>{
+            running=null;clear.disabled=mode.disabled=test.disabled=save.disabled=back.disabled=false;status.textContent="";
+        });
+    }
+    const clear=button("取消此素材的擦除",()=>{
+        delete media.erasure;markDirty();d.close();showToast("已取消导出时擦除字幕");
+    });
+    clear.hidden=!media.erasure;
+    clear.classList.remove("dialog-primary");
+    const test=button("预览 5 秒",previewErasure);
+    test.classList.remove("dialog-primary");
+    const save=button("应用到导出",()=>{
+        if(!region)return showToast("请先拖动框选要擦除的字幕","warn");
+        media.erasure={mode:mode.value,region:[...region]};markDirty();d.close();
+        showToast("已应用到当前素材，导出视频时会先擦除旧字幕。","success");
+    });
+    function dismiss(){
+        if(running){api().cancel_job(running);status.textContent="正在取消…"}else d.close();
+    }
+    d.querySelector("header button").onclick=dismiss;
+    d.addEventListener("cancel",e=>{e.preventDefault();dismiss()});
+    button("取消",dismiss);
+    d.addEventListener("close",()=>{result.pause();result.removeAttribute("src");result.load()},{once:true});
+}
+
 function musicDialog(){
     const {d,body,button}=panel("背景音乐设置","music");
     body.innerHTML='<div class="music-card"><i data-lucide="music-2"></i><strong></strong><button type="button">更换</button><button type="button">清除</button></div><label class="audit-field">背景音乐音量 <output></output><input type="range" min="0" max="100" class="studio-slider"></label><label class="music-switch">旁白出现时压低背景音乐<input type="checkbox" role="switch"></label>';
@@ -733,11 +930,12 @@ function bindControlSettings(){
     document.querySelectorAll("#tabPanel-voice input,#voiceSelect").forEach(el=>el.addEventListener("change",()=>{
         if(![generate,muteSource,separation].includes(el))changed();else syncSound();
     }));
-    for(const el of [modelField,endpoint])el.addEventListener("change",rememberVision);
-    for(const el of [modelField,endpoint,container,resolution,burn,backdrop,fontSize,noteSize])el.addEventListener("change",()=>dirty=true);
+    for(const el of [modelField,endpoint]){
+        el.addEventListener("input",invalidateService);el.addEventListener("change",rememberVision);
+    }
 }
 async function initializeWorkspace(){
-    config=await api().bootstrap();config.savedKeys.forEach(p=>savedKeys.add(p));opts(visionSelect,Object.fromEntries(Object.keys(config.vision).map(x=>[x,x])));
+    config=await api().bootstrap();studioTheme.restore(config.theme);config.savedKeys.forEach(p=>savedKeys.add(p));opts(visionSelect,Object.fromEntries(Object.keys(config.vision).map(x=>[x,x])));
     visionSelect.value=config.selectedVision;
     opts(ttsSelect,Object.fromEntries(config.tts.map(x=>[x,x])));ttsSelect.value=config.edgeTts;providerChanged();voiceOptions();
     for(const [i,v] of ["1080p","2160p","720p"].entries())resolution.options[i].value=v;
@@ -745,9 +943,9 @@ async function initializeWorkspace(){
     bindControlSettings();defaultSettings=settings();renderLibrary();drawPeaks();updateRuler();refreshCues();
     $("browseExport").onclick=async()=>{
         const chosen=await api().choose_directory();
-        if(chosen){outputDir=chosen;$("exportPath").value=chosen}
+        if(chosen){outputDir=chosen;$("exportPath").value=chosen;markDirty()}
     };
-    
+
     $("startExportBtn").previousElementSibling.onclick=()=>{if(exportJob)api().cancel_job(exportJob);else closeExportModal()};
     $("projectTitle").parentElement.title="恢复自动保存的草稿";
     setInterval(()=>saveProject(true).catch(e=>showToast(e.message,"warn")),20000);
@@ -780,6 +978,8 @@ function subtitlePlacement(){
     const w=Math.min(boxW,boxH*aspect),h=Math.min(boxH,boxW/aspect),scale=h/1080;
     Object.assign(captionPlane.style,{left:(player.offsetLeft+(boxW-w)/2)+"px",top:(player.offsetTop+(boxH-h)/2)+"px",width:w+"px",height:h+"px"});
     captionPlane.style.setProperty("--sub-em",fontSize.value*scale*captionRatio+"px");
+    captionPlane.style.setProperty("--translation-em",noteSize.value*scale*captionRatio+"px");
+    captionPlane.style.setProperty("--translation-line",noteSize.value*scale+"px");
     captionPlane.style.setProperty("--sub-line",fontSize.value*scale+"px");
     Object.assign(noteEl.style,{fontSize:noteSize.value*scale*noteRatio+"px",lineHeight:noteSize.value*scale+"px",left:(70/1920*100)+"%",top:(52/1080*100)+"%"});
     const overlay=$("videoSubtitleOverlay");
@@ -794,10 +994,9 @@ overlay.addEventListener("pointermove",e=>{
     if(!overlay.hasPointerCapture(e.pointerId))return;
     const r=captionPlane.getBoundingClientRect();
     position=[Math.max(.04,Math.min(.96,(e.clientX-r.left)/r.width)),Math.max(.1,Math.min(.96,(e.clientY-r.top)/r.height))];
-    dirty=true;subtitlePlacement();
+    markDirty();subtitlePlacement();
 });
 overlay.addEventListener("pointerup",e=>{if(overlay.hasPointerCapture(e.pointerId))overlay.releasePointerCapture(e.pointerId)});
-for(const el of [$("voiceSelect"),$("pitchSlider"),$("rateSlider"),$("volSlider")])el.addEventListener("change",()=>dirty=true);
 
 function wireScrubbing(){
     for(const surface of [$("timelineRuler"),$("timelineSubtitleTrack"),$("audioWaveContainer").parentElement]){

@@ -1,3 +1,4 @@
+import subprocess
 import json
 import tempfile
 import threading
@@ -98,6 +99,28 @@ class WebStudioTests(unittest.TestCase):
             self.run_job("export",data)
         self.assertTrue(app.media_has_audio(FF,target))
         self.assertAlmostEqual(app.media_duration(FF,target),2,delta=.1)
+
+    def test_music_only_export_follows_source_directory(self):
+        source_dir = self.root / "素材"
+        source_dir.mkdir()
+        source = source_dir / "clip.mp4"
+        music = self.root / "music.wav"
+        app.run([FF, "-f", "lavfi", "-i", "color=s=160x90:r=10", "-t", "1", str(source)])
+        app.run([FF, "-f", "lavfi", "-i", "sine=frequency=440", "-t", "1", str(music)])
+        self.api._directory = self.root
+        output = self.root / "mix.mp4"
+        data = dict(mediaId=self.api._video(source)["id"], bgm=self.api._asset(music,"bgm")["id"],
+                    rows=[], output_directory="", studio=dict(container="MP4", resolution="原始", natural=False,
+                    duck=False, backdrop=True), subtitles=dict(burn=True, size=42, annotation_size=30),
+                    audio=dict(generate_voiceover=False, mute_original=False, background_volume=.5),
+                    tts=dict(voice="", rate="+10%", volume="+0%", pitch="+0Hz"))
+        with patch.object(self.api, "_dialog", return_value=[output]) as dialog:
+            self.run_job("export", data)
+        self.assertEqual(dialog.call_args.kwargs["directory"], source_dir)
+        self.assertTrue(app.media_has_audio(FF, output))
+        pcm = subprocess.check_output([FF,"-loglevel","error","-i",str(output),
+                                                   "-map","0:a","-f","s16le","-"])
+        self.assertTrue(any(pcm))
 
     def test_local_retake_plan_dictionary_and_export(self):
         source=self.root/"silent.mp4"

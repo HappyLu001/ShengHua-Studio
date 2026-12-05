@@ -68,6 +68,8 @@ class Api:
         self._mic_lock = threading.Lock()
         self._reading_lock = threading.Lock()
         self._reading_urls = {}
+        self._workspace_shown = False
+        self._allow_close = False
         self._closing = False
         self._dirty = False
         self._draft = core.tts_cache_root().parent / "自动保存.shenghua.json"
@@ -86,11 +88,31 @@ class Api:
             self._window.maximize()
 
     def close_window(self):
+        if self._workspace_shown:
+            self._window.run_js("window.requestAppExit()")
+        else:
+            self.force_close_window()
+
+    def _on_window_closing(self):
+        if self._allow_close or not self._workspace_shown:
+            return True
+        # WinForms waits for this callback on its UI thread. Dispatch JS after
+        # vetoing the close so WebView2 can process the request.
+        threading.Thread(target=self.close_window, daemon=True).start()
+        return False
+
+    def force_close_window(self):
+        with self._lock:
+            if self._allow_close:
+                return
+            self._allow_close = self._closing = True
+            for event in self._jobs.values():
+                event.set()
         self._window.destroy()
 
-    def _dialog(self, mode, types=(), multiple=False, name=""):
+    def _dialog(self, mode, types=(), multiple=False, name="", directory=None):
         result = self._window.create_file_dialog(mode,allow_multiple=multiple,file_types=types,
-                                                  save_filename=name,directory=str(self._directory or ""))
+                                                  save_filename=name,directory=str(directory if directory is not None else self._directory or ""))
         if not result:
             return []
         return [Path(x) for x in ([result] if isinstance(result,str) else result)]
@@ -142,8 +164,10 @@ class Api:
 
     def _job(self,kind,token,fn):
         cancel=threading.Event()
-        self._jobs[token]=cancel
-        self._window.confirm_close=True
+        with self._lock:
+            if self._closing:
+                return None
+            self._jobs[token]=cancel
         def notify(status,**data):
             self._event(dict(job=token,kind=kind,status=status,**data))
         def progress(message="",percent=None):
@@ -162,14 +186,13 @@ class Api:
             except Exception as exc:
                 notify("error",message=str(exc))
             finally:
-                self._jobs.pop(token,None)
-                self._window.confirm_close=self._dirty or bool(self._jobs)
+                with self._lock:
+                    self._jobs.pop(token,None)
         threading.Thread(target=worker,daemon=True).start()
         return token
 
     def set_dirty(self,dirty):
         self._dirty=bool(dirty)
-        self._window.confirm_close=self._dirty or bool(self._jobs)
 
     def cancel_job(self,token):
         if token in self._jobs:
@@ -179,9 +202,13 @@ class Api:
         saved = []
         preferences = {}
         selected = None
+        theme = None
         if self._key_db.exists():
             with closing(sqlite3.connect(self._key_db)) as db:
                 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if "appearance" in tables:
+                    row = db.execute("SELECT mode FROM appearance WHERE id=1").fetchone()
+                    theme = row[0] if row else None
                 if "credentials" in tables:
                     saved = [row[0] for row in db.execute("SELECT provider FROM credentials")]
                 if "vision_preferences" in tables:
@@ -198,7 +225,7 @@ class Api:
                 selected = provider
                 break
         selected = selected or next(iter(configured), next(iter(preferences), "本地离线"))
-        return dict(savedKeys=saved, selectedVision=selected, visionPreferences=preferences, vision=core.AI_PROVIDER_DEFAULTS,edgeTts=core.TTS_PROVIDER_EDGE,tts=list(core.TTS_PROVIDER_DEFAULTS),
+        return dict(theme=theme, envVision=[p for p,d in core.AI_PROVIDER_DEFAULTS.items() if d["env"] and os.getenv(d["env"])], savedKeys=saved, selectedVision=selected, visionPreferences=preferences, vision=core.AI_PROVIDER_DEFAULTS,edgeTts=core.TTS_PROVIDER_EDGE,tts=list(core.TTS_PROVIDER_DEFAULTS),
                     voices={core.TTS_PROVIDER_EDGE:VOICE,core.TTS_PROVIDER_QWEN:{
                         **core.QWEN_TTS_VOICES,**{info["name"]:k for k,info in self._clones.items()}},
                         core.TTS_PROVIDER_OPENAI:core.OPENAI_TTS_VOICES,core.TTS_PROVIDER_CLONE:local_clone.voices(),core.TTS_PROVIDER_LOCAL:{"中文旁白 · 中英双语":"melo-zh-en"}},
@@ -213,7 +240,15 @@ class Api:
             db.execute("INSERT OR REPLACE INTO vision_preferences VALUES (?, ?, ?)",
                        (provider, model.strip(), base_url.strip()))
 
+    def save_theme(self, mode):
+        if mode not in ("dark", "light", "auto"):
+            raise ValueError("未知主题")
+        with self._lock, closing(sqlite3.connect(self._key_db)) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS appearance(id INTEGER PRIMARY KEY, mode TEXT NOT NULL)")
+            db.execute("INSERT OR REPLACE INTO appearance VALUES (1, ?)", (mode,))
+
     def show_workspace(self):
+        self._workspace_shown = True
         self._window.show()
 
     def set_key(self,provider,value):
@@ -418,7 +453,8 @@ class Api:
         paths=self._dialog(webview.FileDialog.FOLDER)
         if paths:
             self._directory=paths[0]
-        return str(self._directory or "")
+            return str(self._directory)
+        return ""
 
     def subtitles(self,mode,rows=None):
         if mode=="import":
@@ -442,8 +478,9 @@ class Api:
         video=str(self._path(data["active"],"video")) if data.get("active") else ""
         bgm=str(self._path(data["bgm"],"bgm")) if data.get("bgm") else ""
         out=dict(schema_version=core.PROJECT_SCHEMA_VERSION,video=video,media=entries,cues=entries.get(video,[]),
-                 background_music=bgm,output_directory=str(self._directory or ""),output_filename=self._filename,
+                 background_music=bgm,output_directory=data.get("output_directory",str(self._directory or "")),output_filename=self._filename,
                  **{k:data[k] for k in ("tts","ai","audio","subtitles","studio")})
+        out["media_erasure"]={str(self._path(i,"video")):setting for i,setting in data.get("eraseByMedia",{}).items() if i in data["media"]}
         out["media_music"]={str(self._path(i,"video")):{"path":str(self._path(m["bgm"],"bgm")),"separated":bool(m.get("separated"))} for i,m in data.get("musicByMedia",{}).items() if m.get("bgm")}
         out["ai"]={k:out["ai"].get(k,"") for k in ("provider","model","base_url")}
         out["tts"]={k:v for k,v in out["tts"].items() if k in ("provider","voice","rate","volume","pitch")}
@@ -467,7 +504,7 @@ class Api:
             media=[]
             for name,rows in entries.items():
                 asset=self._video(Path(name))
-                asset.update(cues=rows or [],active=name==doc.get("video"))
+                asset.update(cues=rows or [],active=name==doc.get("video"), erasure=doc.get("media_erasure",{}).get(name))
                 music=doc.get("media_music",{}).get(name,{})
                 if music.get("path"):
                     asset.update(bgm=self._asset(music["path"],"bgm"),separated=music.get("separated",False))
@@ -499,8 +536,7 @@ class Api:
             if kind in ("test","captions","translate","polish"):
                 cfg=self._vision(data["ai"])
                 if kind=="test":
-                    core.api_chat_completion(cfg,[{"role":"user","content":"回复 OK"}])
-                    return "连接成功"
+                    return core.test_vision_connection(cfg)
                 if kind=="captions":
                     return [asdict(c) for c in core.generate_visual_caption_cues(video,cfg,progress,rate=data.get("tts",{}).get("rate","+0%"))]
                 result=[]
@@ -515,6 +551,33 @@ class Api:
                     for row,line in zip(batch,items):
                         result.append(dict(row,translation=line) if kind=="translate" else dict(row,text=line,spoken="",translation=""))
                 return result
+            if kind in ("erase_preview", "erase_video"):
+                preview = kind == "erase_preview"
+                if preview:
+                    target = self._target(".mp4")
+                else:
+                    chosen = self._dialog(webview.FileDialog.SAVE, ("MP4 视频 (*.mp4)",),
+                                          name=video.stem+"_已擦除画面字幕.mp4")
+                    if not chosen:
+                        raise core.RenderCancelled()
+                    target = chosen[0]
+                    if target.suffix.lower() != ".mp4":
+                        raise ValueError("请选择 .mp4 格式的输出文件。")
+                    if any(target.resolve() == path.resolve() for path, _ in self._media.values()):
+                        raise ValueError("请另存为新文件，避免覆盖项目中的素材。")
+                with tempfile.NamedTemporaryFile(dir=target.parent, suffix=".mp4", delete=False) as out:
+                    partial = Path(out.name)
+                try:
+                    core.erase_picture_subtitles(FF, video, partial, data["region"],
+                        float(data["start"]) if preview else None,
+                        lambda v: progress("VSR AI 修复中" if data.get("mode") in ("vsr", "vsr_fast") else "正在擦除选区", v * 100),
+                        cancel.is_set, mode=data.get("mode", "fast"))
+                    if cancel.is_set():
+                        raise core.RenderCancelled()
+                    os.replace(partial, target)
+                finally:
+                    partial.unlink(missing_ok=True)
+                return self._server.register(target) if preview else self._video(target)
             if kind=="strip":
                 path=next(iter(self._dialog(webview.FileDialog.SAVE,VIDEO,name=video.stem+"_无内封字幕"+video.suffix)),None)
                 if not path or path.resolve()==video.resolve():
@@ -575,12 +638,12 @@ class Api:
                 options=data["studio"]
                 audio,styles=data["audio"],data["subtitles"]
                 notes=[core.Cue(c.start,c.end,r["note"]) for c,r in zip(cues,rows) if r.get("note")]
-                return str(core.render(video,cues,notes,target,progress,subtitle_size=styles["size"],annotation_size=styles["annotation_size"],subtitle_position=tuple(styles.get("position",[.5,.92])),burn_subtitles=styles["burn"],mute_original_audio=audio["mute_original"],separated_music=bool(data.get("separated") and data.get("bgm")),background_music=self._path(data["bgm"],"bgm") if data.get("bgm") else None,background_volume=audio["background_volume"],progress_percent=lambda v:progress("",v*100),voice_id=tts["voice"],tts_rate=args["rate"],tts_volume=args["volume"],tts_pitch=args["pitch"],tts_providers=configs,generate_voiceover=audio["generate_voiceover"],cancelled=cancel.is_set,resolution=options["resolution"],natural=options["natural"],duck=options["duck"],backdrop=options["backdrop"]))
+                return str(core.render(video,cues,notes,target,progress,erasure=data.get("erasure"),subtitle_size=styles["size"],annotation_size=styles["annotation_size"],subtitle_position=tuple(styles.get("position",[.5,.92])),burn_subtitles=styles["burn"],mute_original_audio=audio["mute_original"],separated_music=bool(data.get("separated") and data.get("bgm")),background_music=self._path(data["bgm"],"bgm") if data.get("bgm") else None,background_volume=audio["background_volume"],progress_percent=lambda v:progress("",v*100),voice_id=tts["voice"],tts_rate=args["rate"],tts_volume=args["volume"],tts_pitch=args["pitch"],tts_providers=configs,generate_voiceover=audio["generate_voiceover"],cancelled=cancel.is_set,resolution=options["resolution"],natural=options["natural"],duck=options["duck"],backdrop=options["backdrop"]))
             raise ValueError("未知任务")
         if kind=="export":
             ext=".mov" if data["studio"]["container"]=="MOV" else ".mp4"
             video=self._path(data["mediaId"],"video")
-            target=next(iter(self._dialog(webview.FileDialog.SAVE,(f"视频 (*{ext})",),name=Path(self._filename or (video.stem+"_配音")).with_suffix(ext).name)),None)
+            target=next(iter(self._dialog(webview.FileDialog.SAVE,(f"视频 (*{ext})",),directory=data.get("output_directory") or video.parent,name=Path(self._filename or (video.stem+"_配音")).with_suffix(ext).name)),None)
             if not target:
                 return None
             if target.suffix.lower()!=ext:
@@ -621,8 +684,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="shenghua-web-",ignore_cleanup_errors=True) as folder:
         server=StudioServer(core.resource_path("."))
         api=Api(server,folder)
-        win=webview.create_window("声画 · AI 视频配音工作台",server.base+"index.html",js_api=api,hidden=True,frameless=True,easy_drag=False,width=1480,height=900,min_size=(1080,680),background_color="#09090b")
+        win=webview.create_window("声画 · AI 视频配音工作台",server.base+"index.html",js_api=api,confirm_close=False,hidden=True,frameless=True,easy_drag=False,width=1480,height=900,min_size=(1080,680),background_color="#09090b")
         api._window=win
+        win.events.closing += api._on_window_closing
         def sync_window_button():
             maximized = str(win.native.WindowState) == "Maximized"
             win.evaluate_js("window.setMaximizeButton?.(" + json.dumps(maximized) + ")")
@@ -654,7 +718,7 @@ def main():
             sample_zone.on("drop",DOMEventHandler(dropped_sample,prevent_default=True,stop_propagation=True))
         win.events.loaded += enable_drop
         try:
-            webview.start(gui="edgechromium",localization={"global.quitConfirmation":"当前有编辑内容或后台任务，确定退出声画？"})
+            webview.start(gui="edgechromium")
         finally:
             api._closing=True
             for event in list(api._jobs.values()):
